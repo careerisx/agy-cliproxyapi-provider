@@ -30,81 +30,87 @@ func fallbackRequest(t *testing.T, tools []json.RawMessage, choice any) Request 
 	return Request{Payload: body, StreamID: "fallback", Model: "agy-relay/default"}
 }
 
-func TestHarnessUsagePerToolRequest(t *testing.T) {
+func TestNativeToolResponseUsageByClient(t *testing.T) {
 	cfg, _ := setupMCPAndPromptAgents(t)
 	SetConfig(cfg)
-	reply := filepath.Join(t.TempDir(), "reply")
-	t.Setenv("ACP_TEST_REPLY_FILE", reply)
-	if err := os.WriteFile(reply, mustRawText(t, `[{"name":"lookup","arguments":{"ticket":7}}]`), 0600); err != nil {
-		t.Fatal(err)
-	}
 	tools := []json.RawMessage{fallbackTool("lookup", "private_schema_marker")}
-	req := fallbackRequest(t, tools, "auto")
-	req.Headers = http.Header{"User-Agent": {"deepseek-harness/0.2.2-rc.5 (+https://github.com/deepseek-ai/deepseek-harness) desktop"}}
-	// The first HTTP response must already have usage when it hands a tool to the client.
-	type wireResponse struct {
-		Output []struct {
-			Type, Name string
-			CallID     string `json:"call_id"`
-			Arguments  string
-		}
-		Usage agyUsage
-	}
-	var first wireResponse
-	done := make(chan error, 1)
-	_, err := StartStream(req, StreamOutput{
-		Emit: func(_ string, frame []byte) error {
-			_, data, _ := strings.Cut(string(frame), "data: ")
-			var event struct {
-				Type     string
-				Response json.RawMessage
+	for _, ua := range []string{"Codex Desktop/0.177", "deepseek-harness/0.2", ""} {
+		t.Run(ua, func(t *testing.T) {
+			req := fallbackRequest(t, tools, "auto")
+			req.Headers = http.Header{"User-Agent": {ua}}
+			type wireResponse struct {
+				Output []struct {
+					Type, Name, Arguments string
+					CallID                string `json:"call_id"`
+				}
+				Usage struct {
+					agyUsage
+					InputDetails struct {
+						Cached int `json:"cached_tokens"`
+					} `json:"input_tokens_details"`
+					OutputDetails json.RawMessage `json:"output_tokens_details"`
+				}
 			}
-			if err := json.Unmarshal([]byte(data), &event); err != nil {
-				return err
+			var reply wireResponse
+			done := make(chan error, 1)
+			_, err := StartStream(req, StreamOutput{
+				Emit: func(_ string, frame []byte) error {
+					_, data, _ := strings.Cut(string(frame), "data: ")
+					var event struct {
+						Type     string
+						Response json.RawMessage
+					}
+					if err := json.Unmarshal([]byte(data), &event); err != nil {
+						return err
+					}
+					if event.Type == "response.completed" {
+						return json.Unmarshal(event.Response, &reply)
+					}
+					return nil
+				},
+				Close: func(_ string, err error) { done <- err },
+			})
+			if err != nil {
+				t.Fatal(err)
 			}
-			if event.Type == "response.completed" {
-				return json.Unmarshal(event.Response, &first)
+			if err := <-done; err != nil {
+				t.Fatal(err)
 			}
-			return nil
-		},
-		Close: func(_ string, err error) { done <- err },
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	if first.Usage.InputTokens != 15 || first.Usage.OutputTokens != 4 || first.Usage.TotalTokens != 19 ||
-		len(first.Output) != 1 || first.Output[0].Name != "lookup" || first.Output[0].CallID == "" {
-		t.Fatalf("tool response: %+v", first)
-	}
-
-	if err := os.WriteFile(reply, mustRawText(t, "ticket resolved"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	call := first.Output[0]
-	req.Payload, err = json.Marshal(responseObject{
-		"tools": tools,
-		"input": []responseObject{
-			{"role": "user", "content": "use the lookup tool"},
-			{"type": "function_call", "call_id": call.CallID, "name": call.Name, "arguments": call.Arguments},
-			{"type": "function_call_output", "call_id": call.CallID, "output": "ticket resolved"},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := Execute(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var last wireResponse
-	if err := json.Unmarshal(resp.Payload, &last); err != nil {
-		t.Fatal(err)
-	}
-	if last.Usage != first.Usage || len(last.Output) != 1 || last.Output[0].Type != "message" {
-		t.Fatalf("final response: %+v", last)
+			input := []responseObject{{"role": "user", "content": "use the lookup tool"}}
+			for step, want := range []struct{ input, output, cached int }{{15, 4, 5}, {0, 0, 0}, {12, 3, 10}} {
+				u := reply.Usage
+				if u.InputTokens != want.input || u.OutputTokens != want.output || u.InputDetails.Cached != want.cached || u.TotalTokens != want.input+want.output || len(reply.Output) != 1 {
+					t.Fatalf("step %d response: %+v", step, reply)
+				}
+				if want.output > 0 && u.OutputDetails != nil {
+					t.Fatalf("step %d assigned aggregate reasoning to a single generation", step)
+				}
+				call := reply.Output[0]
+				if step == 2 {
+					if call.Type != "message" {
+						t.Fatalf("expected final message: %+v", call)
+					}
+					break
+				}
+				if call.Name != "lookup" || !strings.HasPrefix(call.CallID, MCPCallPrefix) {
+					t.Fatalf("expected native lookup: %+v", call)
+				}
+				input = append(input, responseObject{"type": "function_call", "call_id": call.CallID, "name": call.Name, "arguments": call.Arguments},
+					responseObject{"type": "function_call_output", "call_id": call.CallID, "output": "fixture value"})
+				req.Payload, err = json.Marshal(responseObject{"tools": tools, "input": input})
+				if err != nil {
+					t.Fatal(err)
+				}
+				res, err := Execute(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				reply = wireResponse{}
+				if err := json.Unmarshal(res.Payload, &reply); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
 	}
 }
 

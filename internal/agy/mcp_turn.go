@@ -18,6 +18,7 @@ import (
 )
 
 type mcpTurn struct {
+	usage      mcpTurnUsage
 	identities map[string]toolIdentity
 	directives string
 	sessionID  atomic.Pointer[string]
@@ -143,13 +144,23 @@ func (t *mcpTurn) next(ctx context.Context, messages []chatMessage, required boo
 				assistant.Phase = "commentary"
 			}
 			history := append(messages[:len(messages):len(messages)], assistant)
+			usage := t.usage.atCall(ctx)
+			if err := ctx.Err(); err != nil {
+				t.cancel()
+				return agyResult{}, err
+			}
 			if err := mcpTurns.park(t, call, convKey("", nil, history)); err != nil {
 				t.cancel()
 				return agyResult{}, err
 			}
-			return agyResult{ConversationID: *t.sessionID.Load(), nativeMCP: true, identities: t.identities, toolCalls: []toolcall.Call{call.call}, Response: segment.String()}, nil
+			return agyResult{
+				ConversationID: *t.sessionID.Load(), Response: segment.String(),
+				nativeMCP: true, identities: t.identities, toolCalls: []toolcall.Call{call.call},
+				Usage: usage, unknownReasoning: usage.OutputTokens > 0,
+			}, nil
 		case <-t.done:
 			result := t.result
+			t.usage.finish(&result)
 			result.Response = segment.String()
 			result.nativeMCP = true
 			if t.err == nil && required && !result.incomplete {
@@ -178,13 +189,7 @@ func (p *acpPlan) routeMCP(req Request) error {
 	if err != nil {
 		return err
 	}
-	// Harness uses each response's input usage to detect context overflow. ACP
-	// reports usage when session/prompt finishes, which can span many native
-	// tool calls. Give new Harness requests one completed prompt per response.
-	// A result for an outstanding native call still belongs to its parked turn.
-	product, _, _ := strings.Cut(req.Headers.Get("User-Agent"), "/")
-	needsPromptUsage := !resume && len(chat.Tools) > 0 && strings.EqualFold(product, "deepseek-harness")
-	if catalog.fits() && !needsPromptUsage {
+	if catalog.fits() {
 		p.nativeCatalog = &catalog
 		chat.nativeTools = true
 	} else {
@@ -359,6 +364,7 @@ func (t *mcpTurn) run(cfg Config, opts agyOptions, blocks []acpPromptBlock) (agy
 	case <-timer.C:
 		return agyResult{}, NewError(CodeRequestScoped, "agy did not load the native MCP tool catalog", 502)
 	}
+	t.usage = startMCPUsage(cfg.AccountHome, sid, opts.ConversationID != "")
 	blocks, err = prepareACPText(t.ctx, c, sid, blocks, cfg)
 	if err != nil {
 		return agyResult{}, err

@@ -102,6 +102,21 @@ func fakeMCPAgent() error {
 			if strings.Contains(string(req.Params), "private_schema_marker") || strings.Contains(string(req.Params), "CLIENT-SIDE TOOL CALLING") {
 				return fmt.Errorf("schema leaked into session/prompt")
 			}
+			// One generation can request two native calls before the next model reply.
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return err
+			}
+			dir := filepath.Join(StateDir(home), "brain", sid, ".system_generated", "logs")
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				return err
+			}
+			rows := `{"step_index":0,"type":"USER_INPUT","status":"DONE"}
+{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","input_tokens":10,"cache_read_tokens":5,"output_tokens":4,"tool_calls":[{"name":"mcp_ide-tools_lookup"},{"name":"mcp_ide-tools_lookup"}]}
+`
+			if err := os.WriteFile(filepath.Join(dir, "transcript.jsonl"), []byte(rows), 0600); err != nil {
+				return err
+			}
 			for i := 0; i < 2; i++ {
 				reply, err := rpc(i+3, "tools/call", map[string]any{"name": "lookup", "arguments": map[string]int{"step": i}})
 				if err != nil || reply.Error != nil {
@@ -116,7 +131,7 @@ func fakeMCPAgent() error {
 					_ = encoder.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": sid, "update": update}})
 				}
 			}
-			result = map[string]string{"stopReason": "end_turn"}
+			result = map[string]any{"stopReason": "end_turn", "usage": map[string]int{"inputTokens": 12, "cachedReadTokens": 15, "outputTokens": 7, "thoughtTokens": 5}}
 		}
 		if err := encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result}); err != nil {
 			return err
@@ -162,15 +177,20 @@ func ExerciseMCPRoundTrip(t *testing.T, checkAccount func([]byte)) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { mcpTurns.cancelExcept(nil) })
+	if first.Usage != (agyUsage{InputTokens: 15, CacheReadTokens: 5, OutputTokens: 4, TotalTokens: 19}) {
+		t.Fatalf("first native handoff usage: %+v", first.Usage)
+	}
 	result := first
 	if first.ConversationID == "" {
 		t.Fatal("missing ACP session ID on parked tool call")
 	}
 	opts.ConversationID = first.ConversationID
-	// Even a client normally routed to prompt transport must finish an
-	// outstanding native call through the original MCP turn.
+	// A client version or User-Agent change must preserve a parked turn.
 	req.Headers.Set("User-Agent", "deepseek-harness/0.2.2")
 	for step := 0; step < 2; step++ {
+		if step == 1 && result.Usage != (agyUsage{}) {
+			t.Fatalf("second tool from the same generation was charged again: %+v", result.Usage)
+		}
 		if len(result.toolCalls) != 1 || result.toolCalls[0].Function.Name != "lookup" {
 			t.Fatalf("missing native call: %+v", result)
 		}
@@ -224,6 +244,9 @@ func ExerciseMCPRoundTrip(t *testing.T, checkAccount func([]byte)) {
 		}
 		result = first.result
 	}
+	if result.Usage != (agyUsage{InputTokens: 12, CacheReadTokens: 10, OutputTokens: 3, TotalTokens: 15}) {
+		t.Fatalf("final native reply must carry only the remaining usage: %+v", result.Usage)
+	}
 	if !result.nativeMCP || result.Response != "client-result" {
 		t.Fatalf("final response %+v", result)
 	}
@@ -274,6 +297,9 @@ func TestMCPClientIsolationAndCancellation(t *testing.T) {
 	r2, err := executeNonStreamACP(second, cfg, opts)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if r1.Usage.TotalTokens != 19 || r2.Usage.TotalTokens != 19 {
+		t.Fatalf("usage before cancellation: first=%+v second=%+v", r1.Usage, r2.Usage)
 	}
 	id1, id2 := r1.toolCalls[0].ID, r2.toolCalls[0].ID
 	if id1 == id2 {

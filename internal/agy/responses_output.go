@@ -119,7 +119,10 @@ func finalBody(e responseEnvelope, req Request, r agyResult, messageID string) (
 	}
 	u := r.Usage
 	usage := responseObject{"input_tokens": u.InputTokens, "output_tokens": u.OutputTokens, "total_tokens": u.TotalTokens,
-		"input_tokens_details": responseObject{"cached_tokens": u.CacheReadTokens}, "output_tokens_details": responseObject{"reasoning_tokens": u.ThinkingTokens}}
+		"input_tokens_details": responseObject{"cached_tokens": u.CacheReadTokens}}
+	if !r.unknownReasoning {
+		usage["output_tokens_details"] = responseObject{"reasoning_tokens": u.ThinkingTokens}
+	}
 	body := e.body(status, r.ConversationID, output, usage)
 	if req.turn != nil && req.turn.metadata != nil {
 		body["metadata"] = req.turn.metadata

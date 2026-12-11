@@ -22,14 +22,15 @@ type agyUsage struct {
 }
 
 type agyResult struct {
-	incomplete     bool
-	identities     map[string]toolIdentity
-	nativeMCP      bool
-	toolCalls      []toolcall.Call
-	ConversationID string   `json:"conversation_id"`
-	Status         string   `json:"status"`
-	Response       string   `json:"response"`
-	Usage          agyUsage `json:"usage"`
+	unknownReasoning bool
+	incomplete       bool
+	identities       map[string]toolIdentity
+	nativeMCP        bool
+	toolCalls        []toolcall.Call
+	ConversationID   string   `json:"conversation_id"`
+	Status           string   `json:"status"`
+	Response         string   `json:"response"`
+	Usage            agyUsage `json:"usage"`
 }
 
 type agyOptions struct {

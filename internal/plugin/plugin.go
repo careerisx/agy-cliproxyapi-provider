@@ -485,7 +485,7 @@ func pluginConfigFields() []configField {
 			Name: "acp_tool_transport", Type: "enum", Default: defaults.ACPToolTransport,
 			EnumValues: []string{"mcp", "prompt"},
 			Description: "mcp uses native tools when the complete catalog fits 54,000 bytes. " +
-				"DeepSeek Harness tool requests and larger catalogs use prompt transport so Harness receives per-request token usage. " +
+				"Larger catalogs use prompt transport. " +
 				"Select prompt to always include client tool definitions in the prompt.",
 		},
 		{
