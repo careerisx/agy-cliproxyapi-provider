@@ -303,3 +303,24 @@ func TestModelForAuthDiscoveryFailureIsRetryableAndNotCached(t *testing.T) {
 		t.Fatalf("after recovery: %v", got)
 	}
 }
+
+func TestSignedInRecognizesUnifiedTokenFile(t *testing.T) {
+	home := t.TempDir()
+	dir := StateDir(home)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if SignedIn(home) || TokenFilePath(home) != "" {
+		t.Fatal("expected empty home not to be signed in")
+	}
+	p := filepath.Join(dir, "antigravity-oauth-token-unified")
+	if err := os.WriteFile(p, []byte(`{"token":{},"auth_method":"oauth","unified":true,"id_token_email":"u@example.com"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !SignedIn(home) {
+		t.Fatal("expected unified token file to be recognized as signed in")
+	}
+	if got := TokenFilePath(home); got != p {
+		t.Fatalf("TokenFilePath = %q, want %q", got, p)
+	}
+}

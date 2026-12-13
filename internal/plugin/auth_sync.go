@@ -143,18 +143,19 @@ func authFileIssued(home string) bool {
 
 // emailFromHome reads the signed-in account's email from the agy state under home.
 func emailFromHome(home string) string {
-	tokenPath := filepath.Join(agy.StateDir(home), "antigravity-oauth-token")
-	if data, errRead := os.ReadFile(tokenPath); errRead == nil && len(data) > 0 {
-		var tokenData struct {
-			IDTokenEmail string `json:"id_token_email"`
-			Email        string `json:"email"`
-		}
-		if errJSON := json.Unmarshal(data, &tokenData); errJSON == nil {
-			if strings.TrimSpace(tokenData.IDTokenEmail) != "" {
-				return strings.TrimSpace(tokenData.IDTokenEmail)
+	if tokenPath := agy.TokenFilePath(home); tokenPath != "" {
+		if data, errRead := os.ReadFile(tokenPath); errRead == nil && len(data) > 0 {
+			var tokenData struct {
+				IDTokenEmail string `json:"id_token_email"`
+				Email        string `json:"email"`
 			}
-			if strings.TrimSpace(tokenData.Email) != "" {
-				return strings.TrimSpace(tokenData.Email)
+			if errJSON := json.Unmarshal(data, &tokenData); errJSON == nil {
+				if strings.TrimSpace(tokenData.IDTokenEmail) != "" {
+					return strings.TrimSpace(tokenData.IDTokenEmail)
+				}
+				if strings.TrimSpace(tokenData.Email) != "" {
+					return strings.TrimSpace(tokenData.Email)
+				}
 			}
 		}
 	}
