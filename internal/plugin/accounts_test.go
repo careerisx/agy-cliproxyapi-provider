@@ -148,3 +148,29 @@ func TestQuotaFetchUsesAccountHome(t *testing.T) {
 		t.Fatalf("quota fetch used home %q, want %q", got, home)
 	}
 }
+
+func TestEnsureAuthFileSyncsUnifiedTokenAccount(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
+	authDir := t.TempDir()
+	accountsDir := t.TempDir()
+	home := filepath.Join(accountsDir, "unified")
+	dir := agy.StateDir(home)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	token := []byte(`{"token":{},"auth_method":"oauth","unified":true,"id_token_email":"unified@example.com"}`)
+	if err := os.WriteFile(filepath.Join(dir, "antigravity-oauth-token-unified"), token, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := agy.DefaultConfig()
+	cfg.AccountsDir = accountsDir
+	ensureAuthFile([]byte("auth-dir: "+authDir+"\n"), cfg)
+
+	files := readAgyAuthFiles(t, authDir)
+	got := files["agy-relay-unified@example.com.json"]
+	if got == nil || got["email"] != "unified@example.com" || got["home"] != home {
+		t.Fatalf("unified auth file = %#v", got)
+	}
+}
