@@ -346,7 +346,9 @@ plugins:
       acp_tool_transport: prompt
 ```
 
-During a native tool handoff, AgyRelay reads completed generations from the current agy session’s compact transcript. The first handoff for a generation reports its input, cached input and output tokens. Later handoffs for tools from that same generation add zero. The final response carries the remaining ACP usage. If the transcript is unavailable, accounting falls back to the final ACP result. A cancelled chain retains the usage already delivered. The transcript includes reasoning in output tokens and has no separate reasoning count, so responses omit the reasoning breakdown when it cannot be attributed.
+When agy advertises the ACP `turnUsage` capability (verified with agy 1.5.31), AgyRelay keeps cumulative token counts in memory for the current prompt. Each native MCP handoff reports the increase in input, cached input, output and reasoning tokens. Reasoning is part of output. When one generation calls several tools, only the first handoff reports that generation’s usage. The final response reports the remaining usage. Cancellation preserves counts already returned.
+
+Older versions without `turnUsage` use the session’s compact transcript for input, cached input and output. The transcript has no separate reasoning count, so AgyRelay omits the breakdown when it cannot attribute it to a generation. If the transcript is unavailable, the final ACP response supplies the usage.
 
 With `mcp`, AgyRelay applies `tool_choice` and measures the complete serialized MCP catalog before starting the turn. At **54,000 bytes or less**, a private `agy acp --ide-mcp-port` process receives the catalog through the embedded stdio relay. Above that budget, AgyRelay selects prompt transport for the request. The first turn sends the full tool descriptions and parameter schemas. Later turns in the same live session send a short reminder while the definitions and calling constraints match. A changed catalog or a session replay sends the full current definitions again. The usual prompt size and segmentation settings apply.
 

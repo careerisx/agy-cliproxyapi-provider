@@ -10,10 +10,10 @@ import (
 	"time"
 )
 
-// agy records each model generation in the session's compact transcript before
-// returning aggregate usage from session/prompt. Several MCP handoffs can share
-// one generation. Keep the cursor on the parked turn, across HTTP requests.
+// Keep the cursor on the parked turn across HTTP requests. Newer agy versions
+// send cumulative turnUsage. Older versions only expose the compact transcript.
 type mcpTurnUsage struct {
+	live     *acpSink
 	path     string
 	before   int
 	handoffs int
@@ -104,10 +104,22 @@ func (u *mcpTurnUsage) snapshot() (mcpUsageSnapshot, bool) {
 	return s, scan.Err() == nil
 }
 
-// A short grace period covers a transcript write racing the MCP RPC. If the
-// file is unavailable, any outstanding usage stays in the final ACP aggregate.
 func (u *mcpTurnUsage) atCall(ctx context.Context) agyUsage {
 	u.handoffs++
+	if u.live != nil {
+		// agy sends usage before requesting permission for the tool. Multiple
+		// calls from the same generation see the same cumulative snapshot.
+		total := u.live.turnUsage.Load()
+		if total == nil {
+			return agyUsage{}
+		}
+		delta := remainingMCPUsage(*total, u.reported)
+		delta.ThinkingTokens = total.ThinkingTokens - u.reported.ThinkingTokens
+		u.reported = *total
+		return delta
+	}
+	// On older versions the transcript write can race the MCP RPC. If the
+	// file is unavailable, outstanding usage stays in the final ACP aggregate.
 	if u.path == "" {
 		return agyUsage{}
 	}
@@ -141,10 +153,26 @@ func remainingMCPUsage(total, reported agyUsage) agyUsage {
 }
 
 func (u *mcpTurnUsage) finish(result *agyResult) {
+	total := result.Usage
+	if u.live != nil {
+		// The last update may be the only complete count if the prompt
+		// response omits usage or its reasoning breakdown.
+		if latest := u.live.turnUsage.Load(); latest != nil && latest.TotalTokens >= total.TotalTokens {
+			total = *latest
+			result.unknownReasoning = false
+		}
+		result.Usage = remainingMCPUsage(total, u.reported)
+		remaining := total.ThinkingTokens - u.reported.ThinkingTokens
+		if !result.unknownReasoning && remaining >= 0 && remaining <= result.Usage.OutputTokens {
+			result.Usage.ThinkingTokens = remaining
+		} else {
+			result.unknownReasoning = result.Usage.OutputTokens > 0
+		}
+		return
+	}
 	if u.handoffs == 0 {
 		return
 	}
-	total := result.Usage
 	fromACP := total.TotalTokens > 0
 	if fromACP && u.reported.OutputTokens == 0 && u.reported.InputTokens == 0 {
 		return // Nothing was attributed earlier. Preserve the full ACP breakdown.

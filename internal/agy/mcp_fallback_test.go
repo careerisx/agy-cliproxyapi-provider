@@ -34,10 +34,14 @@ func TestNativeToolResponseUsageByClient(t *testing.T) {
 	cfg, _ := setupMCPAndPromptAgents(t)
 	SetConfig(cfg)
 	tools := []json.RawMessage{fallbackTool("lookup", "private_schema_marker")}
-	for _, ua := range []string{"Codex Desktop/0.177", "deepseek-harness/0.2", ""} {
-		t.Run(ua, func(t *testing.T) {
+	for _, tc := range []struct {
+		ua        string
+		turnUsage bool
+	}{{"Codex Desktop/0.177", true}, {"Codex Desktop/0.177", false}, {"deepseek-harness/0.2", false}, {"", false}} {
+		t.Run(fmt.Sprintf("%s/turnUsage=%t", tc.ua, tc.turnUsage), func(t *testing.T) {
+			t.Setenv("CPA_TEST_MCP_TURN_USAGE", fmt.Sprint(tc.turnUsage))
 			req := fallbackRequest(t, tools, "auto")
-			req.Headers = http.Header{"User-Agent": {ua}}
+			req.Headers = http.Header{"User-Agent": {tc.ua}}
 			type wireResponse struct {
 				Output []struct {
 					Type, Name, Arguments string
@@ -77,12 +81,19 @@ func TestNativeToolResponseUsageByClient(t *testing.T) {
 				t.Fatal(err)
 			}
 			input := []responseObject{{"role": "user", "content": "use the lookup tool"}}
-			for step, want := range []struct{ input, output, cached int }{{15, 4, 5}, {0, 0, 0}, {12, 3, 10}} {
+			for step, want := range []struct{ input, output, cached, reasoning int }{{15, 4, 5, 3}, {0, 0, 0, 0}, {12, 3, 10, 2}} {
 				u := reply.Usage
 				if u.InputTokens != want.input || u.OutputTokens != want.output || u.InputDetails.Cached != want.cached || u.TotalTokens != want.input+want.output || len(reply.Output) != 1 {
 					t.Fatalf("step %d response: %+v", step, reply)
 				}
-				if want.output > 0 && u.OutputDetails != nil {
+				if tc.turnUsage {
+					var details struct {
+						Reasoning *int `json:"reasoning_tokens"`
+					}
+					if json.Unmarshal(u.OutputDetails, &details) != nil || details.Reasoning == nil || *details.Reasoning != want.reasoning {
+						t.Fatalf("step %d reasoning breakdown: %s", step, u.OutputDetails)
+					}
+				} else if want.output > 0 && u.OutputDetails != nil {
 					t.Fatalf("step %d assigned aggregate reasoning to a single generation", step)
 				}
 				call := reply.Output[0]

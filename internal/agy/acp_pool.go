@@ -295,7 +295,12 @@ func startACP(cfg Config, key string, bridge *mcpBridge) (*acpClient, error) {
 	var handshake struct {
 		AgentInfo    struct{ Version string } `json:"agentInfo"`
 		Capabilities struct {
-			Load     bool `json:"loadSession"`
+			Load bool `json:"loadSession"`
+			Meta struct {
+				Antigravity struct {
+					TurnUsage bool `json:"turnUsage"`
+				} `json:"antigravity"`
+			} `json:"_meta"`
 			Sessions struct {
 				Resume *struct{} `json:"resume"`
 			} `json:"sessionCapabilities"`
@@ -303,6 +308,7 @@ func startACP(cfg Config, key string, bridge *mcpBridge) (*acpClient, error) {
 	}
 	if json.Unmarshal(hello, &handshake) == nil {
 		c.agentVersion = handshake.AgentInfo.Version
+		c.supportsTurnUsage = handshake.Capabilities.Meta.Antigravity.TurnUsage
 		switch {
 		case handshake.Capabilities.Sessions.Resume != nil:
 			c.resumeMethod = "session/resume"

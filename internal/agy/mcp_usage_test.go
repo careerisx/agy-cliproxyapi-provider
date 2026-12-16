@@ -76,3 +76,70 @@ func TestMCPUsageFallbackWithoutRestoredTranscript(t *testing.T) {
 		t.Fatalf("lost final ACP usage: %+v", r)
 	}
 }
+
+func TestMCPUsageTurnUpdates(t *testing.T) {
+	c := acpClient{sessions: make(map[string]*acpSink)}
+	update := func(sid, counters string) {
+		params := `{"sessionId":"` + sid + `","update":{"sessionUpdate":"usage_update","used":274,"size":1048576,"_meta":{"antigravity":{"turnUsage":` + counters + `}}}}`
+		c.dispatch(acpMessage{Method: "session/update", Params: []byte(params)})
+	}
+	const first = `{"inputTokens":100,"outputTokens":12,"cachedReadTokens":50,"thoughtTokens":2,"totalTokens":162}`
+	const second = `{"inputTokens":300,"outputTokens":36,"cachedReadTokens":100,"thoughtTokens":6,"totalTokens":436}`
+	const final = `{"inputTokens":600,"outputTokens":72,"cachedReadTokens":150,"thoughtTokens":12,"totalTokens":822}`
+	// Prefix seeding and other sessions must not contribute to the live prompt.
+	c.register("session")
+	update("session", final)
+	c.unregister("session")
+	u := mcpTurnUsage{live: c.register("session")}
+	c.register("other")
+	update("other", final)
+	checkCall := func(want agyUsage) {
+		t.Helper()
+		if got := u.atCall(context.Background()); got != want {
+			t.Fatalf("handoff got %+v, want %+v", got, want)
+		}
+	}
+	checkCall(agyUsage{})
+	update("session", first)
+	checkCall(agyUsage{InputTokens: 150, CacheReadTokens: 50, OutputTokens: 12, ThinkingTokens: 2, TotalTokens: 162})
+	update("session", first)
+	checkCall(agyUsage{})
+	update("session", second)
+	checkCall(agyUsage{InputTokens: 250, CacheReadTokens: 50, OutputTokens: 24, ThinkingTokens: 4, TotalTokens: 274})
+	for _, bad := range []string{
+		first, // Out of order.
+		`{"inputTokens":600,"cachedReadTokens":150,"outputTokens":72}`,
+		`{"inputTokens":600,"cachedReadTokens":150,"outputTokens":72,"thoughtTokens":73}`,
+		`{"inputTokens":600,"cachedReadTokens":150,"outputTokens":72,"thoughtTokens":5}`,
+		`{"inputTokens":600,"cachedReadTokens":150,"outputTokens":72,"thoughtTokens":50}`,
+		`{"inputTokens":600,"cachedReadTokens":150,"outputTokens":72,"thoughtTokens":12,"totalTokens":386}`,
+	} {
+		update("session", bad)
+		checkCall(agyUsage{})
+	}
+	update("session", final)
+	// A missing prompt aggregate must not lose the final generation.
+	r := agyResult{unknownReasoning: true}
+	u.finish(&r)
+	if r.unknownReasoning || r.Usage != (agyUsage{InputTokens: 350, CacheReadTokens: 50, OutputTokens: 36, ThinkingTokens: 6, TotalTokens: 386}) {
+		t.Fatalf("final response: %+v", r)
+	}
+}
+
+func TestMCPUsageZeroAndUnknownReasoning(t *testing.T) {
+	u := mcpTurnUsage{live: newACPSink()}
+	zero := 0
+	u.live.recordTurnUsage(acpUsage{InputTokens: 30, OutputTokens: 10, ThoughtTokens: &zero})
+	if got := u.atCall(context.Background()); got != (agyUsage{InputTokens: 30, OutputTokens: 10, TotalTokens: 40}) {
+		t.Fatalf("lost an explicit zero: %+v", got)
+	}
+	for _, r := range []agyResult{
+		{Usage: agyUsage{InputTokens: 40, OutputTokens: 12, TotalTokens: 52}, unknownReasoning: true},
+		{Usage: agyUsage{InputTokens: 40, OutputTokens: 12, TotalTokens: 52, ThinkingTokens: 3}},
+	} {
+		u.finish(&r)
+		if !r.unknownReasoning || r.Usage != (agyUsage{InputTokens: 10, OutputTokens: 2, TotalTokens: 12}) {
+			t.Fatalf("invalid final breakdown: %+v", r)
+		}
+	}
+}

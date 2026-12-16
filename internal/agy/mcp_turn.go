@@ -156,7 +156,7 @@ func (t *mcpTurn) next(ctx context.Context, messages []chatMessage, required boo
 			return agyResult{
 				ConversationID: *t.sessionID.Load(), Response: segment.String(),
 				nativeMCP: true, identities: t.identities, toolCalls: []toolcall.Call{call.call},
-				Usage: usage, unknownReasoning: usage.OutputTokens > 0,
+				Usage: usage, unknownReasoning: t.usage.live == nil && usage.OutputTokens > 0,
 			}, nil
 		case <-t.done:
 			result := t.result
@@ -364,13 +364,18 @@ func (t *mcpTurn) run(cfg Config, opts agyOptions, blocks []acpPromptBlock) (agy
 	case <-timer.C:
 		return agyResult{}, NewError(CodeRequestScoped, "agy did not load the native MCP tool catalog", 502)
 	}
-	t.usage = startMCPUsage(cfg.AccountHome, sid, opts.ConversationID != "")
+	if !c.supportsTurnUsage {
+		t.usage = startMCPUsage(cfg.AccountHome, sid, opts.ConversationID != "")
+	}
 	blocks, err = prepareACPText(t.ctx, c, sid, blocks, cfg)
 	if err != nil {
 		return agyResult{}, err
 	}
 	sink := c.register(sid)
 	defer c.unregister(sid)
+	if c.supportsTurnUsage {
+		t.usage.live = sink
+	}
 	t.bridge.active.Store(true)
 	defer t.bridge.active.Store(false)
 	result, err, _ := runACPTurn(t.ctx, c, sid, sink, blocks, func(text string) error {

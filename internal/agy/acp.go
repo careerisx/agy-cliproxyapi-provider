@@ -64,9 +64,12 @@ type acpWriteReq struct {
 
 // acpSink queues one session's updates without blocking the shared reader.
 type acpSink struct {
-	mu     sync.Mutex
-	items  []acpUpdate
-	notify chan struct{}
+	// The ACP reader publishes a cumulative snapshot before the corresponding
+	// MCP call. The bridge reads it independently of the text queue.
+	turnUsage atomic.Pointer[agyUsage]
+	mu        sync.Mutex
+	items     []acpUpdate
+	notify    chan struct{}
 }
 
 func newACPSink() *acpSink { return &acpSink{notify: make(chan struct{}, 1)} }
@@ -129,14 +132,15 @@ type acpClient struct {
 	seeding  map[string]bool
 	models   acpModelSet
 
-	agentVersion    string
-	resumeMethod    string
-	mcp             *mcpBridge
-	skipPermissions bool
-	dead            chan struct{}
-	deadOnce        sync.Once
-	deadErr         error
-	stderr          *tailBuffer
+	agentVersion      string
+	supportsTurnUsage bool
+	resumeMethod      string
+	mcp               *mcpBridge
+	skipPermissions   bool
+	dead              chan struct{}
+	deadOnce          sync.Once
+	deadErr           error
+	stderr            *tailBuffer
 }
 
 type tailBuffer struct {
@@ -279,6 +283,11 @@ func (c *acpClient) dispatch(msg acpMessage) {
 			Update    struct {
 				Kind    string          `json:"sessionUpdate"`
 				Content json.RawMessage `json:"content"`
+				Meta    struct {
+					Antigravity struct {
+						TurnUsage *acpUsage `json:"turnUsage"`
+					} `json:"antigravity"`
+				} `json:"_meta"`
 			} `json:"update"`
 		}
 		if json.Unmarshal(msg.Params, &p) != nil {
@@ -288,6 +297,13 @@ func (c *acpClient) dispatch(msg acpMessage) {
 		sink := c.sessions[p.SessionID]
 		c.mu.Unlock()
 		if sink == nil {
+			return
+		}
+		if p.Update.Kind == "usage_update" {
+			// used/size only describe context occupancy, not generated tokens.
+			if usage := p.Update.Meta.Antigravity.TurnUsage; usage != nil {
+				sink.recordTurnUsage(*usage)
+			}
 			return
 		}
 		u := acpUpdate{Kind: p.Update.Kind, Content: p.Update.Content}
@@ -640,24 +656,47 @@ func acpModelChoice(opts agyOptions, models acpModelSet) string {
 
 type acpPromptBlock = map[string]any
 
-func acpUsageToAgy(raw json.RawMessage) agyUsage {
-	var u struct {
-		InputTokens      int `json:"inputTokens"`
-		OutputTokens     int `json:"outputTokens"`
-		CachedReadTokens int `json:"cachedReadTokens"`
-		ThoughtTokens    int `json:"thoughtTokens"`
-		TotalTokens      int `json:"totalTokens"`
-	}
-	_ = json.Unmarshal(raw, &u)
-	// ACP inputTokens excludes cache reads; OpenAI prompt_tokens counts them (cached_tokens is a subset).
+type acpUsage struct {
+	InputTokens      int  `json:"inputTokens"`
+	OutputTokens     int  `json:"outputTokens"`
+	CachedReadTokens int  `json:"cachedReadTokens"`
+	ThoughtTokens    *int `json:"thoughtTokens"`
+	TotalTokens      int  `json:"totalTokens"`
+}
+
+func (u acpUsage) usage() agyUsage {
+	// ACP input excludes cache reads. Reasoning is already included in output.
 	input := u.InputTokens + u.CachedReadTokens
-	return agyUsage{
+	result := agyUsage{
 		InputTokens:     input,
 		OutputTokens:    u.OutputTokens,
-		ThinkingTokens:  u.ThoughtTokens,
 		CacheReadTokens: u.CachedReadTokens,
 		TotalTokens:     input + u.OutputTokens,
 	}
+	if u.ThoughtTokens != nil {
+		result.ThinkingTokens = *u.ThoughtTokens
+	}
+	return result
+}
+
+// Only the ACP reader writes this per-prompt snapshot. Ignore incomplete or
+// regressing updates instead of attributing the same generation twice.
+func (s *acpSink) recordTurnUsage(wire acpUsage) {
+	if wire.ThoughtTokens == nil || wire.InputTokens < 0 || wire.CachedReadTokens < 0 {
+		return
+	}
+	next := wire.usage()
+	if next.ThinkingTokens < 0 || next.ThinkingTokens > next.OutputTokens || next.TotalTokens <= 0 ||
+		next.InputTokens < wire.InputTokens || next.TotalTokens < next.InputTokens ||
+		(wire.TotalTokens != 0 && wire.TotalTokens != next.TotalTokens) {
+		return
+	}
+	if prev := s.turnUsage.Load(); prev != nil && (next.CacheReadTokens < prev.CacheReadTokens ||
+		wire.InputTokens < prev.InputTokens-prev.CacheReadTokens || next.ThinkingTokens < prev.ThinkingTokens ||
+		next.OutputTokens-next.ThinkingTokens < prev.OutputTokens-prev.ThinkingTokens) {
+		return
+	}
+	s.turnUsage.Store(&next)
 }
 
 // runACP executes one prompt on the resident agy for cfg's account. onDelta, when set, receives
@@ -842,8 +881,8 @@ func runACPTurn(ctx context.Context, c *acpClient, sessionID string, sink *acpSi
 				return agyResult{}, c.wrapErr(out.err), !c.alive()
 			}
 			var res struct {
-				StopReason string          `json:"stopReason"`
-				Usage      json.RawMessage `json:"usage"`
+				StopReason string   `json:"stopReason"`
+				Usage      acpUsage `json:"usage"`
 			}
 			_ = json.Unmarshal(out.raw, &res)
 			if res.StopReason == "cancelled" {
@@ -856,11 +895,12 @@ func runACPTurn(ctx context.Context, c *acpClient, sessionID string, sink *acpSi
 				return agyResult{}, NewError("agy_refusal", "Antigravity refused the request", http.StatusBadRequest), false
 			}
 			return agyResult{
-				ConversationID: sessionID,
-				Status:         "SUCCESS",
-				incomplete:     res.StopReason == "max_tokens",
-				Response:       text.String(),
-				Usage:          acpUsageToAgy(res.Usage),
+				ConversationID:   sessionID,
+				Status:           "SUCCESS",
+				incomplete:       res.StopReason == "max_tokens",
+				Response:         text.String(),
+				Usage:            res.Usage.usage(),
+				unknownReasoning: c.mcp != nil && c.supportsTurnUsage && res.Usage.ThoughtTokens == nil,
 			}, nil, false
 		case <-ctx.Done():
 			cancelTurn()

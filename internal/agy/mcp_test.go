@@ -55,6 +55,7 @@ func TestMCPPermissions(t *testing.T) {
 // blocks its original ACP prompt on two native tool calls, just like agy.
 func fakeMCPAgent() error {
 	sid := fmt.Sprintf("fake-native-%d", os.Getpid())
+	turnUsage := os.Getenv("CPA_TEST_MCP_TURN_USAGE") == "true"
 	decoder := json.NewDecoder(os.Stdin)
 	encoder := json.NewEncoder(os.Stdout)
 	relay := exec.Command("nc", "127.0.0.1", "1")
@@ -88,7 +89,8 @@ func fakeMCPAgent() error {
 		var result any = struct{}{}
 		switch req.Method {
 		case "initialize":
-			result = map[string]any{"protocolVersion": 1, "agentInfo": map[string]string{"version": "1.5.20"}}
+			result = map[string]any{"protocolVersion": 1, "agentInfo": map[string]string{"version": "1.5.20"},
+				"agentCapabilities": map[string]any{"_meta": map[string]any{"antigravity": map[string]bool{"turnUsage": turnUsage}}}}
 		case "session/new":
 			if _, err := rpc(1, "initialize", map[string]string{"protocolVersion": "2025-11-25"}); err != nil {
 				return err
@@ -103,19 +105,42 @@ func fakeMCPAgent() error {
 				return fmt.Errorf("schema leaked into session/prompt")
 			}
 			// One generation can request two native calls before the next model reply.
-			home, err := os.UserHomeDir()
-			if err != nil {
-				return err
-			}
-			dir := filepath.Join(StateDir(home), "brain", sid, ".system_generated", "logs")
-			if err := os.MkdirAll(dir, 0700); err != nil {
-				return err
-			}
-			rows := `{"step_index":0,"type":"USER_INPUT","status":"DONE"}
+			if turnUsage {
+				// No transcript exists on the in-memory path. A context gauge alone
+				// must not replace the cumulative totals from the model update.
+				for _, update := range []string{
+					`{"sessionUpdate":"usage_update","used":19,"size":1048576,"_meta":{"antigravity":{"turnUsage":{"inputTokens":10,"outputTokens":4,"cachedReadTokens":5,"cachedWriteTokens":0,"thoughtTokens":3,"totalTokens":19}}}}`,
+					`{"sessionUpdate":"usage_update","used":19,"size":1048576}`,
+				} {
+					if err := encoder.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": sid, "update": json.RawMessage(update)}}); err != nil {
+						return err
+					}
+				}
+				// As in agy, the ACP permission round trip orders the usage update
+				// before tools/call arrives on the separate MCP connection.
+				permission := fmt.Sprintf(`{"jsonrpc":"2.0","id":99,"method":"session/request_permission","params":{"sessionId":%q,"toolCall":{"name":"mcp_ide-tools_lookup"},"options":[{"optionId":"once","kind":"allow_once"}]}}`, sid)
+				if err := encoder.Encode(json.RawMessage(permission)); err != nil {
+					return err
+				}
+				var approval acpMessage
+				if err := decoder.Decode(&approval); err != nil || !strings.Contains(string(approval.Result), `"optionId":"once"`) {
+					return fmt.Errorf("native call was not approved: %s, %v", approval.Result, err)
+				}
+			} else {
+				home, err := os.UserHomeDir()
+				if err != nil {
+					return err
+				}
+				dir := filepath.Join(StateDir(home), "brain", sid, ".system_generated", "logs")
+				if err := os.MkdirAll(dir, 0700); err != nil {
+					return err
+				}
+				rows := `{"step_index":0,"type":"USER_INPUT","status":"DONE"}
 {"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","input_tokens":10,"cache_read_tokens":5,"output_tokens":4,"tool_calls":[{"name":"mcp_ide-tools_lookup"},{"name":"mcp_ide-tools_lookup"}]}
 `
-			if err := os.WriteFile(filepath.Join(dir, "transcript.jsonl"), []byte(rows), 0600); err != nil {
-				return err
+				if err := os.WriteFile(filepath.Join(dir, "transcript.jsonl"), []byte(rows), 0600); err != nil {
+					return err
+				}
 			}
 			for i := 0; i < 2; i++ {
 				reply, err := rpc(i+3, "tools/call", map[string]any{"name": "lookup", "arguments": map[string]int{"step": i}})
