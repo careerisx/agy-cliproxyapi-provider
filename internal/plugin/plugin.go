@@ -173,8 +173,9 @@ type streamEmitRequest struct {
 }
 
 type streamCloseRequest struct {
-	StreamID string `json:"stream_id"`
-	Error    string `json:"error,omitempty"`
+	UsageMeasurements []agy.UsageMeasurement `json:"usage_measurements,omitempty"`
+	StreamID          string                 `json:"stream_id"`
+	Error             string                 `json:"error,omitempty"`
 	// ErrorDetail keeps the HTTP status, code and retry-after that Error alone cannot carry.
 	// Hosts that predate it fall back to Error.
 	ErrorDetail *envelopeError `json:"error_detail,omitempty"`
@@ -277,7 +278,7 @@ func handleMethod(method string, request []byte, host HostCall) ([]byte, error) 
 		if err := json.Unmarshal(request, &req); err != nil {
 			return nil, agy.NewError("invalid_request", "could not decode streaming executor request: "+err.Error(), 400)
 		}
-		resp, err := agy.StartStream(req, agy.StreamOutput{Emit: host.emitChunk, Close: host.closeStream})
+		resp, err := agy.StartStream(req, agy.StreamOutput{Emit: host.emitChunk, Close: host.closeStream, CloseWithUsage: host.closeWithUsage})
 		if err != nil {
 			return nil, err
 		}
@@ -432,7 +433,7 @@ func pluginConfigFields() []configField {
 		},
 		{
 			Name: "workdir", Type: "string", Default: defaults.Workdir,
-			Description: "Leave empty to run agy in CPA's working directory.",
+			Description: "Base directory for relative inputs. ACP sessions use private tool-guarded directories.",
 		},
 		{
 			Name: "request_timeout", Type: "string", Default: defaults.RequestTimeout,
@@ -440,7 +441,7 @@ func pluginConfigFields() []configField {
 		},
 		{
 			Name: "dangerously_skip_permissions", Type: "boolean", Default: defaults.DangerouslySkipPermissions,
-			Description: "Enable to pass --dangerously-skip-permissions to agy.",
+			Description: "Legacy setting. Forwarded ACP requests always keep client-side permissions.",
 		},
 		{
 			Name: "sandbox", Type: "boolean", Default: defaults.Sandbox,
@@ -467,7 +468,7 @@ func pluginConfigFields() []configField {
 		{
 			Name: "max_prompt_bytes", Type: "integer", Default: defaults.MaxPromptBytes,
 			Description: "Prompts larger than this byte limit use max_prompt_action. " +
-				"Set to 0 to disable both the limit and ACP prompt splitting.",
+				"Zero disables splitting. Inline tool catalogs must still fit in 112 KiB.",
 		},
 		{
 			Name: "max_prompt_action", Type: "enum", Default: defaults.MaxPromptAction,
@@ -483,10 +484,12 @@ func pluginConfigFields() []configField {
 		},
 		{
 			Name: "acp_tool_transport", Type: "enum", Default: defaults.ACPToolTransport,
-			EnumValues: []string{"mcp", "prompt"},
-			Description: "mcp uses native tools when the complete catalog fits 54,000 bytes. " +
-				"Larger catalogs use prompt transport. " +
-				"Select prompt to always include client tool definitions in the prompt.",
+			EnumValues:  []string{"mcp", "prompt"},
+			Description: "mcp keeps calls native. Large catalogs move descriptions or full schemas to context. prompt uses isolated text-based client calls.",
+		},
+		{
+			Name: "mcp_batch", Type: "boolean", Default: defaults.MCPBatch,
+			Description: "Offer relay_batch for independent client tools when parallel_tool_calls is explicitly true. Disabled by default.",
 		},
 		{
 			Name: "conv_debug_file", Type: "string", Default: defaults.ConvDebugFile,

@@ -354,9 +354,9 @@ func TestACPRetiresDisabledAndLastAccountWithoutKillingBusyTurns(t *testing.T) {
 	}
 }
 
-func TestACPPermissionRequestDenialAndAllow(t *testing.T) {
+func TestACPPermissionRequestDenial(t *testing.T) {
 	var buf bytes.Buffer
-	denyClient := &acpClient{in: nopWriteCloserBuf{&buf}, skipPermissions: false}
+	denyClient := &acpClient{in: nopWriteCloserBuf{&buf}}
 	denyClient.answerAgentRequest(acpMessage{
 		ID:     json.RawMessage("1"),
 		Method: "session/request_permission",
@@ -367,18 +367,8 @@ func TestACPPermissionRequestDenialAndAllow(t *testing.T) {
 	}
 
 	buf.Reset()
-	allowClient := &acpClient{in: nopWriteCloserBuf{&buf}, skipPermissions: true, seeding: map[string]bool{"seeding": true}}
-	allowClient.answerAgentRequest(acpMessage{
-		ID:     json.RawMessage("2"),
-		Method: "session/request_permission",
-		Params: json.RawMessage(`{"sessionId":"active","options":[{"optionId":"allow-once","kind":"allow_once"}]}`),
-	})
-	if !strings.Contains(buf.String(), `"optionId":"allow-once"`) {
-		t.Fatalf("expected selected allow option, got %s", buf.String())
-	}
-
-	buf.Reset()
-	allowClient.answerAgentRequest(acpMessage{
+	denyClient.seeding = map[string]bool{"seeding": true}
+	denyClient.answerAgentRequest(acpMessage{
 		ID: json.RawMessage("3"), Method: "session/request_permission",
 		Params: json.RawMessage(`{"sessionId":"seeding","options":[{"optionId":"allow-once","kind":"allow_once"}]}`),
 	})

@@ -47,7 +47,9 @@ To prevent command injection, binary substitution, or PATH manipulation attacks:
 
 ## 5. Sandboxing & Permission Model
 
-- **Safe Defaults**: `dangerously_skip_permissions` defaults to `false`.
+- Forwarded ACP sessions use private working directories, disable default customizations and ignore the legacy `dangerously_skip_permissions` switch. The plugin checks the pre-tool hook configuration before sending prompts. Prompt mode denies native tools. MCP permissions are limited to the active client catalog.
+- The optional batch wrapper validates the filtered tool names and argument schemas before delivery. Only the client executes actions. Batch IDs expire together and can be claimed once by the originating account and client.
+- Hook enforcement depends on the CLI. Use a least-privileged service account and restrict access to the host.
 - **Sandbox Mode**: When `sandbox: true` is configured in `config.yaml`, the `--sandbox` flag is passed to `agy`, enforcing strict workspace boundaries on internal tool execution.
 
 ---

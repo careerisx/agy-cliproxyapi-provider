@@ -10,14 +10,27 @@ import (
 	"time"
 )
 
+type mcpUsageState string
+
+const (
+	usageReported     mcpUsageState = "reported"
+	usageContinuation mcpUsageState = "continuation"
+	usagePending      mcpUsageState = "pending"
+)
+
 // Keep the cursor on the parked turn across HTTP requests. Newer agy versions
 // send cumulative turnUsage. Older versions only expose the compact transcript.
 type mcpTurnUsage struct {
-	live     *acpSink
-	path     string
-	before   int
-	handoffs int
-	reported agyUsage
+	live             *acpSink
+	path             string
+	before           int
+	handoffs         int
+	knownCalls       int // Client calls already covered by a previous transcript snapshot.
+	reported         agyUsage
+	reportedUnknown  bool
+	state            mcpUsageState
+	lastStep         int
+	unknownReasoning bool
 }
 
 func startMCPUsage(home, sid string, resumed bool) mcpTurnUsage {
@@ -104,18 +117,37 @@ func (u *mcpTurnUsage) snapshot() (mcpUsageSnapshot, bool) {
 	return s, scan.Err() == nil
 }
 
-func (u *mcpTurnUsage) atCall(ctx context.Context) agyUsage {
+// A step number comes from the CLI hook, independently of the usage stream.
+// A planner step between calls creates a gap, even if its usage update was lost.
+func (u *mcpTurnUsage) atCall(ctx context.Context, step int) agyUsage {
 	u.handoffs++
+	adjacent := step > 0 && u.lastStep > 0 && step-u.lastStep == 1 && u.state != usagePending
+	u.lastStep = step
+	u.state = usagePending
+	u.unknownReasoning = false
 	if u.live != nil {
-		// agy sends usage before requesting permission for the tool. Multiple
-		// calls from the same generation see the same cumulative snapshot.
-		total := u.live.turnUsage.Load()
-		if total == nil {
+		sample := u.live.turnUsage.Load()
+		if sample == nil && u.handoffs == 1 {
+			// The two transports are independent. Only a missing first sample gets
+			// a bounded grace period. Never delay a normal call or wait for a batch.
+			timer := time.NewTimer(40 * time.Millisecond)
+			defer timer.Stop()
+			select {
+			case <-u.live.usageReady:
+				sample = u.live.turnUsage.Load()
+			case <-ctx.Done():
+			case <-timer.C:
+			}
+		}
+		if sample == nil {
 			return agyUsage{}
 		}
-		delta := remainingMCPUsage(*total, u.reported)
-		delta.ThinkingTokens = total.ThinkingTokens - u.reported.ThinkingTokens
-		u.reported = *total
+		delta := u.liveDelta(*sample)
+		u.reported = sample.agyUsage
+		u.reportedUnknown = sample.unknownReasoning
+		if !sample.rejected && delta.TotalTokens == 0 && adjacent && u.reported.TotalTokens > 0 {
+			u.state = usageContinuation
+		}
 		return delta
 	}
 	// On older versions the transcript write can race the MCP RPC. If the
@@ -130,9 +162,18 @@ func (u *mcpTurnUsage) atCall(ctx context.Context) agyUsage {
 	for {
 		if snapshot, ok := u.snapshot(); ok && snapshot.calls >= u.handoffs {
 			delta := remainingMCPUsage(snapshot.usage, u.reported)
+			if delta.TotalTokens > 0 {
+				u.state = usageReported
+				u.unknownReasoning = delta.OutputTokens > 0
+				u.knownCalls = snapshot.calls
+			} else if u.reported.TotalTokens > 0 && u.knownCalls >= u.handoffs && snapshot.usage == u.reported {
+				// The compact transcript counts the client calls in each planner reply.
+				u.state = usageContinuation
+			}
 			u.reported.InputTokens += delta.InputTokens
 			u.reported.OutputTokens += delta.OutputTokens
 			u.reported.CacheReadTokens += delta.CacheReadTokens
+			u.reported.TotalTokens += delta.TotalTokens
 			return delta
 		}
 		select {
@@ -152,30 +193,52 @@ func remainingMCPUsage(total, reported agyUsage) agyUsage {
 	return agyUsage{InputTokens: uncached + cache, CacheReadTokens: cache, OutputTokens: out, TotalTokens: uncached + cache + out}
 }
 
+// Only subtract reasoning when both output boundaries have a known split.
+// A later complete snapshot re-establishes the baseline for future deltas.
+func (u *mcpTurnUsage) liveDelta(sample acpUsageSnapshot) agyUsage {
+	delta := remainingMCPUsage(sample.agyUsage, u.reported)
+	remaining := sample.ThinkingTokens - u.reported.ThinkingTokens
+	u.unknownReasoning = delta.OutputTokens > 0 && (sample.unknownReasoning || u.reportedUnknown || remaining < 0 || remaining > delta.OutputTokens)
+	if !u.unknownReasoning && delta.OutputTokens > 0 {
+		delta.ThinkingTokens = remaining
+	}
+	if delta.TotalTokens > 0 && !sample.rejected {
+		u.state = usageReported
+	}
+	return delta
+}
+
 func (u *mcpTurnUsage) finish(result *agyResult) {
 	total := result.Usage
+	u.state = usagePending
 	if u.live != nil {
-		// The last update may be the only complete count if the prompt
-		// response omits usage or its reasoning breakdown.
-		if latest := u.live.turnUsage.Load(); latest != nil && latest.TotalTokens >= total.TotalTokens {
-			total = *latest
-			result.unknownReasoning = false
+		sample := acpUsageSnapshot{agyUsage: total, unknownReasoning: result.unknownReasoning}
+		if latest := u.live.turnUsage.Load(); latest != nil {
+			// A missing or regressing final aggregate cannot move either input bucket
+			// backwards. Prefer a complete final breakdown over a partial update.
+			if !total.covers(latest.agyUsage) || (latest.TotalTokens == total.TotalTokens && !latest.unknownReasoning) {
+				sample = *latest
+			} else if !sample.follows(*latest) {
+				sample.unknownReasoning = true
+			}
 		}
-		result.Usage = remainingMCPUsage(total, u.reported)
-		remaining := total.ThinkingTokens - u.reported.ThinkingTokens
-		if !result.unknownReasoning && remaining >= 0 && remaining <= result.Usage.OutputTokens {
-			result.Usage.ThinkingTokens = remaining
-		} else {
-			result.unknownReasoning = result.Usage.OutputTokens > 0
+		if sample.TotalTokens <= 0 || sample.TotalTokens != sample.InputTokens+sample.OutputTokens || !sample.covers(u.reported) {
+			result.Usage = agyUsage{}
+			result.unknownReasoning = true
+			return
 		}
-		return
-	}
-	if u.handoffs == 0 {
+		result.Usage = u.liveDelta(sample)
+		result.unknownReasoning = u.unknownReasoning || result.Usage.TotalTokens == 0
 		return
 	}
 	fromACP := total.TotalTokens > 0
-	if fromACP && u.reported.OutputTokens == 0 && u.reported.InputTokens == 0 {
-		return // Nothing was attributed earlier. Preserve the full ACP breakdown.
+	if u.handoffs == 0 || (fromACP && u.reported.TotalTokens == 0) {
+		if fromACP {
+			u.state = usageReported
+		} else {
+			result.unknownReasoning = true
+		}
+		return // No prior attribution. Preserve the full ACP breakdown.
 	}
 	if !fromACP && u.path != "" {
 		if snapshot, ok := u.snapshot(); ok {
@@ -183,10 +246,15 @@ func (u *mcpTurnUsage) finish(result *agyResult) {
 		}
 	}
 	result.Usage = remainingMCPUsage(total, u.reported)
+	if result.Usage.TotalTokens == 0 {
+		result.unknownReasoning = true
+		return
+	}
+	u.state = usageReported
 	// agy's transcript includes reasoning in output tokens without breaking
 	// out the subset. A turn-wide thinking count cannot be split retroactively.
-	result.unknownReasoning = result.Usage.OutputTokens > 0 && (!fromACP || u.reported.OutputTokens > 0 && total.ThinkingTokens > 0)
-	if fromACP && u.reported.OutputTokens == 0 {
+	result.unknownReasoning = result.Usage.OutputTokens > 0 && (!fromACP || result.unknownReasoning || u.reported.OutputTokens > 0 && total.ThinkingTokens > 0)
+	if fromACP && u.reported.OutputTokens == 0 && !result.unknownReasoning {
 		result.Usage.ThinkingTokens = total.ThinkingTokens
 	}
 }

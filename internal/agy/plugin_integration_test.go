@@ -274,3 +274,17 @@ func TestConversationSchedulerOnlyOverridesNativeRequests(t *testing.T) {
 		t.Fatalf("unrelated providers must not be affected: %+v, %v", pick, err)
 	}
 }
+
+func TestMCPBatchRoundTrip(t *testing.T) {
+	agy.ExerciseBatchRoundTrip(t, func(body []byte, valid bool) {
+		req := testSchedulerRequest{Providers: []string{agy.ProviderID}, Candidates: []testCandidate{{ID: "wrong", Provider: agy.ProviderID}, {ID: "account", Provider: agy.ProviderID}}}
+		req.Options.Headers = interceptHeaders(t, body)
+		pick, err := schedule(t, req)
+		if valid && (err != nil || pick.AuthID != "account" || !pick.Handled) {
+			t.Fatalf("batch affinity %+v %v", pick, err)
+		}
+		if !valid && (err == nil || agy.AsError(err).HTTPStatus != 409) {
+			t.Fatalf("accepted invalid result set %+v %v", pick, err)
+		}
+	})
+}

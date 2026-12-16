@@ -16,6 +16,7 @@ type responseStream struct {
 	messageID, conversationID string
 	started, closed           bool
 	sequence, textBytes       int
+	firstFrame                time.Time
 	emitErr                   error
 	keepaliveStop             chan struct{}
 	keepaliveErr              error
@@ -54,6 +55,9 @@ func (s *responseStream) event(kind string, fields responseObject) error {
 	if err := s.req.output.Emit(s.req.StreamID, frame); err != nil {
 		s.emitErr = err
 		return err
+	}
+	if s.sequence == 0 {
+		s.firstFrame = time.Now()
 	}
 	s.sequence++
 	return nil
@@ -174,7 +178,15 @@ func (s *responseStream) finish(result agyResult) error {
 		return err
 	}
 	s.closed = true
-	s.req.output.Close(s.req.StreamID, nil)
+	if result.trace != nil {
+		result.trace.firstFrame = s.firstFrame
+	}
+	measurements := result.measurements(time.Now())
+	if len(measurements) > 0 && s.req.output.CloseWithUsage != nil {
+		s.req.output.CloseWithUsage(s.req.StreamID, nil, measurements)
+	} else {
+		s.req.output.Close(s.req.StreamID, nil)
+	}
 	return nil
 }
 

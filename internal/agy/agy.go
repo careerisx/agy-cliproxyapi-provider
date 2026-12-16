@@ -22,6 +22,7 @@ type agyUsage struct {
 }
 
 type agyResult struct {
+	trace            *mcpTrace
 	unknownReasoning bool
 	incomplete       bool
 	identities       map[string]toolIdentity

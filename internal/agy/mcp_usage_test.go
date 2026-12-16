@@ -35,7 +35,7 @@ func TestMCPUsageResumedSessionAndDelayedSnapshot(t *testing.T) {
 	// agy may finish replacing a partial snapshot just after the bridge receives the call.
 	done := make(chan error, 1)
 	go func() { time.Sleep(35 * time.Millisecond); done <- os.WriteFile(path, []byte(history+seed+turn), 0600) }()
-	first := usage.atCall(context.Background())
+	first := usage.atCall(context.Background(), 0)
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestMCPUsageResumedSessionAndDelayedSnapshot(t *testing.T) {
 	if err := os.WriteFile(path, []byte(history+seed+turn+next), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if got := usage.atCall(context.Background()); got != (agyUsage{InputTokens: 57, CacheReadTokens: 50, OutputTokens: 13, TotalTokens: 70}) {
+	if got := usage.atCall(context.Background(), 0); got != (agyUsage{InputTokens: 57, CacheReadTokens: 50, OutputTokens: 13, TotalTokens: 70}) {
 		t.Fatalf("second generation: %+v", got)
 	}
 	// A client that stops here already has both completed model generations.
@@ -66,7 +66,7 @@ func TestMCPUsageResumedSessionAndDelayedSnapshot(t *testing.T) {
 
 func TestMCPUsageFallbackWithoutRestoredTranscript(t *testing.T) {
 	u := startMCPUsage(t.TempDir(), "missing", true)
-	if got := u.atCall(context.Background()); got != (agyUsage{}) {
+	if got := u.atCall(context.Background(), 0); got != (agyUsage{}) {
 		t.Fatalf("unexpected usage: %+v", got)
 	}
 	total := agyUsage{InputTokens: 30, CacheReadTokens: 25, OutputTokens: 10, ThinkingTokens: 3, TotalTokens: 40}
@@ -95,7 +95,7 @@ func TestMCPUsageTurnUpdates(t *testing.T) {
 	update("other", final)
 	checkCall := func(want agyUsage) {
 		t.Helper()
-		if got := u.atCall(context.Background()); got != want {
+		if got := u.atCall(context.Background(), 0); got != want {
 			t.Fatalf("handoff got %+v, want %+v", got, want)
 		}
 	}
@@ -108,7 +108,7 @@ func TestMCPUsageTurnUpdates(t *testing.T) {
 	checkCall(agyUsage{InputTokens: 250, CacheReadTokens: 50, OutputTokens: 24, ThinkingTokens: 4, TotalTokens: 274})
 	for _, bad := range []string{
 		first, // Out of order.
-		`{"inputTokens":600,"cachedReadTokens":150,"outputTokens":72}`,
+		`{"inputTokens":600,"cachedReadTokens":150,"outputTokens":72,"totalTokens":1}`,
 		`{"inputTokens":600,"cachedReadTokens":150,"outputTokens":72,"thoughtTokens":73}`,
 		`{"inputTokens":600,"cachedReadTokens":150,"outputTokens":72,"thoughtTokens":5}`,
 		`{"inputTokens":600,"cachedReadTokens":150,"outputTokens":72,"thoughtTokens":50}`,
@@ -130,7 +130,7 @@ func TestMCPUsageZeroAndUnknownReasoning(t *testing.T) {
 	u := mcpTurnUsage{live: newACPSink()}
 	zero := 0
 	u.live.recordTurnUsage(acpUsage{InputTokens: 30, OutputTokens: 10, ThoughtTokens: &zero})
-	if got := u.atCall(context.Background()); got != (agyUsage{InputTokens: 30, OutputTokens: 10, TotalTokens: 40}) {
+	if got := u.atCall(context.Background(), 0); got != (agyUsage{InputTokens: 30, OutputTokens: 10, TotalTokens: 40}) {
 		t.Fatalf("lost an explicit zero: %+v", got)
 	}
 	for _, r := range []agyResult{
@@ -140,6 +140,120 @@ func TestMCPUsageZeroAndUnknownReasoning(t *testing.T) {
 		u.finish(&r)
 		if !r.unknownReasoning || r.Usage != (agyUsage{InputTokens: 10, OutputTokens: 2, TotalTokens: 12}) {
 			t.Fatalf("invalid final breakdown: %+v", r)
+		}
+	}
+}
+
+func TestMCPUsageMissingThoughtKeepsKnownCounts(t *testing.T) {
+	u := mcpTurnUsage{live: newACPSink()}
+	u.live.recordTurnUsage(acpUsage{InputTokens: 100, CachedReadTokens: 50, OutputTokens: 12, TotalTokens: 162})
+	if got := u.atCall(context.Background(), 0); got != (agyUsage{InputTokens: 150, CacheReadTokens: 50, OutputTokens: 12, TotalTokens: 162}) {
+		t.Fatalf("missing thoughtTokens discarded confirmed counts: %+v", got)
+	}
+}
+
+func TestMCPUsageClassifiesHandoffsAndRecovers(t *testing.T) {
+	u := mcpTurnUsage{live: newACPSink()}
+	check := func(step int, want mcpUsageState, total, thought int) {
+		t.Helper()
+		got := u.atCall(context.Background(), step)
+		if got.TotalTokens != total || got.ThinkingTokens != thought || u.state != want {
+			t.Fatalf("step %d: %s %+v, want %s total %d reasoning %d", step, u.state, got, want, total, thought)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got := u.atCall(ctx, 9); got != (agyUsage{}) || u.state != usagePending {
+		t.Fatal("missing sample after cancellation")
+	}
+	two, five := 2, 5
+	first := acpUsage{InputTokens: 30, OutputTokens: 10, ThoughtTokens: &two}
+	u.live.recordTurnUsage(first)
+	check(10, usageReported, 40, 2)
+	for i := 11; i <= 16; i++ {
+		u.live.recordTurnUsage(first)
+		check(i, usageContinuation, 0, 0)
+	}
+	check(18, usagePending, 0, 0) // A skipped planner step may hide a lost notification.
+	check(19, usagePending, 0, 0)
+	u.live.recordTurnUsage(acpUsage{InputTokens: 70, OutputTokens: 20, ThoughtTokens: &five})
+	check(21, usageReported, 50, 3)
+	u.live.recordTurnUsage(first) // A rejected update invalidates the continuation evidence.
+	check(22, usagePending, 0, 0)
+	check(0, usagePending, 0, 0)
+	result := agyResult{Usage: agyUsage{InputTokens: 100, OutputTokens: 24, ThinkingTokens: 7, TotalTokens: 124}}
+	u.finish(&result)
+	if u.state != usageReported || result.Usage.TotalTokens != 34 || result.Usage.ThinkingTokens != 2 {
+		t.Fatalf("final reconciliation %s %+v", u.state, result.Usage)
+	}
+}
+
+func TestMCPUsageReasoningBoundary(t *testing.T) {
+	u := mcpTurnUsage{live: newACPSink()}
+	first := acpUsage{InputTokens: 100, OutputTokens: 12}
+	u.live.recordTurnUsage(first)
+	if got := u.atCall(context.Background(), 10); !u.unknownReasoning || got.TotalTokens != 112 {
+		t.Fatal("missing breakdown was treated as zero")
+	}
+	five, six := 5, 6
+	u.live.recordTurnUsage(acpUsage{InputTokens: 200, OutputTokens: 20, ThoughtTokens: &five})
+	if got := u.atCall(context.Background(), 12); !u.unknownReasoning || got.ThinkingTokens != 0 || got.TotalTokens != 108 {
+		t.Fatalf("attributed earlier reasoning to later output: %+v", got)
+	}
+	u.live.recordTurnUsage(acpUsage{InputTokens: 300, OutputTokens: 24, ThoughtTokens: &six})
+	u.live.recordTurnUsage(acpUsage{InputTokens: 300, OutputTokens: 24})
+	if got := u.atCall(context.Background(), 14); u.unknownReasoning || got.ThinkingTokens != 1 || got.TotalTokens != 104 {
+		t.Fatalf("failed to restore reasoning after known boundary: %+v", got)
+	}
+	u.live.recordTurnUsage(acpUsage{InputTokens: 350, OutputTokens: 28})
+	final := agyResult{Usage: agyUsage{InputTokens: 350, OutputTokens: 28, ThinkingTokens: 9, TotalTokens: 378}}
+	u.finish(&final)
+	if final.unknownReasoning || final.Usage.ThinkingTokens != 3 || final.Usage.TotalTokens != 54 {
+		t.Fatalf("failed to prefer complete final aggregate: %+v", final)
+	}
+}
+
+func TestMCPUsageUnconfirmedWithoutEvidence(t *testing.T) {
+	u := mcpTurnUsage{live: newACPSink()}
+	u.live.recordTurnUsage(acpUsage{InputTokens: 30, OutputTokens: 2})
+	u.atCall(context.Background(), 1)
+	if got := u.atCall(context.Background(), 0); u.state != usagePending || got.TotalTokens != 0 {
+		t.Fatal("unmatched hook counted as a continuation")
+	}
+	var r agyResult
+	u.finish(&r)
+	if r.Usage.TotalTokens != 0 || !r.unknownReasoning || u.state != usagePending {
+		t.Fatal("stale final snapshot counted again")
+	}
+}
+
+func TestMCPUsageLegacyNewGenerationNeedsCounts(t *testing.T) {
+	u := startMCPUsage(t.TempDir(), "demo", false)
+	if err := os.MkdirAll(filepath.Dir(u.path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const first = `{"step_index":0,"type":"USER_INPUT"}
+{"step_index":1,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","input_tokens":70,"output_tokens":5,"tool_calls":[{"name":"mcp_ide-tools_lookup"}]}
+`
+	if err := os.WriteFile(u.path, []byte(first), 0600); err != nil {
+		t.Fatal(err)
+	}
+	u.atCall(context.Background(), 0)
+	const next = `{"step_index":3,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","tool_calls":[{"name":"mcp_ide-tools_lookup"}]}`
+	if err := os.WriteFile(u.path, []byte(first+next), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := u.atCall(context.Background(), 0); u.state != usagePending || got.TotalTokens != 0 {
+		t.Fatal("new legacy generation attributed to previous planner response")
+	}
+}
+
+func TestMCPUsageIncompleteNotificationIsNotEvidence(t *testing.T) {
+	sink := newACPSink()
+	for _, bad := range []acpUsage{{InputTokens: 30}, {OutputTokens: 8}, {CachedReadTokens: 25}, {InputTokens: 10, OutputTokens: 8, TotalTokens: 16}} {
+		sink.recordTurnUsage(bad)
+		if sink.turnUsage.Load() != nil {
+			t.Fatalf("accepted incomplete counters %+v", bad)
 		}
 	}
 }

@@ -151,7 +151,7 @@ func dropAllConvs() {
 // follow is built up front so historical attachment URLs are only fetched on a cache miss/replay.
 type acpPlan struct {
 	nativeCatalog *mcpCatalog
-	resumeNative  bool
+	resumeNative  []chatMessage
 	full          []acpPromptBlock
 	hasFull       bool
 	follow        []acpPromptBlock
@@ -215,9 +215,12 @@ func planACP(req Request, opts agyOptions, cfg Config) (*acpPlan, error) {
 		if plan.nativeCatalog != nil {
 			return plan, nil
 		}
+	} else if pending, err := mcpContinuation(chatReq.Messages); err != nil || len(pending) > 0 {
+		return nil, NewError(CodeRequestScoped, "native MCP results cannot be resumed in prompt mode", 409)
 	}
 
 	if len(chatReq.Tools) > 0 {
+		plan.scope = mcpScope(req, cfg, opts) + chatReq.cacheScope()
 		// Hash the effective, ordered definitions once for both transcript lookup
 		// and explicit session IDs. Scope includes the current Responses directives.
 		catalogKey := convKey(plan.scope, chatReq.Tools, nil)
@@ -226,10 +229,6 @@ func planACP(req Request, opts agyOptions, cfg Config) (*acpPlan, error) {
 		if chatReq.requiredTool {
 			plan.promptToolKey += ":required"
 		}
-	}
-	// A changed native chain has already built a fresh prompt for replay.
-	if plan.hasFull {
-		return plan, nil
 	}
 
 	var key string
@@ -254,10 +253,6 @@ func planACP(req Request, opts agyOptions, cfg Config) (*acpPlan, error) {
 		convDebug(plan.debug, map[string]any{"event": "lookup", "key": key[:12], "hit": plan.reuse != nil, "n": len(chatReq.Messages),
 			"tools": len(chatReq.Tools), "scope": plan.scope, "src": req.SourceFormat, "msgs": describeMessages(history)})
 	}
-	if plan.reuse != nil && plan.reuse.client.skipPermissions != plan.cfg.DangerouslySkipPermissions {
-		plan.reuse.client.closeSession(plan.reuse.sessionID)
-		plan.reuse = nil
-	}
 	if plan.reuse == nil {
 		_, err = plan.ensureFull()
 	} else {
@@ -271,10 +266,6 @@ func planACP(req Request, opts agyOptions, cfg Config) (*acpPlan, error) {
 		return nil, err
 	}
 	return plan, nil
-}
-
-func (p *acpPlan) usesPromptFallback() bool {
-	return p.cfg.ACPToolTransport == "mcp" && p.nativeCatalog == nil && len(p.chatReq.Tools) > 0
 }
 
 func (p *acpPlan) followUp(conv *acpConv) ([]acpPromptBlock, []string, error) {

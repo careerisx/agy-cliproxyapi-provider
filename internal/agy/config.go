@@ -29,6 +29,7 @@ type Config struct {
 	MaxPromptAction         string
 	StreamKeepaliveInterval string
 	ACPToolTransport        string
+	MCPBatch                bool
 	ConvDebugFile           string
 	// AccountHome is the HOME given to agy for the account selected by CLIProxyAPI.
 	// It comes from the "home" field of the agy auth file, never from the plugin YAML.
@@ -405,6 +406,12 @@ func ParseConfig(raw []byte) (Config, error) {
 			} else {
 				cfg.StreamKeepaliveInterval = value
 			}
+		case "mcp_batch":
+			parsed, err := strconv.ParseBool(value)
+			if err != nil {
+				return Config{}, fmt.Errorf("line %d: mcp_batch must be true or false", lineNo+1)
+			}
+			cfg.MCPBatch = parsed
 		case "acp_tool_transport":
 			if value != "prompt" && value != "mcp" {
 				return Config{}, fmt.Errorf("line %d: acp_tool_transport must be prompt or mcp", lineNo+1)

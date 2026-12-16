@@ -44,8 +44,9 @@ func TestMCPPermissions(t *testing.T) {
 		{"run_command", true, false}, {"run_command mcp(ide-tools/lookup)", true, false}, {"mcp(ide-tools/other)", true, false},
 	} {
 		b.active.Store(test.active)
-		raw, _ := json.Marshal(map[string]any{"toolCall": map[string]string{"title": test.title}})
-		if got := b.permits(raw); got != test.want {
+		raw, _ := json.Marshal(map[string]any{"toolCall": map[string]string{"title": test.title}, "options": []any{map[string]string{"optionId": "once", "kind": "allow_once"}}})
+		c := acpClient{mcp: b}
+		if got := c.allowOption(raw) == "once"; got != test.want {
 			t.Errorf("title %q, active=%v: %v", test.title, test.active, got)
 		}
 	}
@@ -112,19 +113,12 @@ func fakeMCPAgent() error {
 					`{"sessionUpdate":"usage_update","used":19,"size":1048576,"_meta":{"antigravity":{"turnUsage":{"inputTokens":10,"outputTokens":4,"cachedReadTokens":5,"cachedWriteTokens":0,"thoughtTokens":3,"totalTokens":19}}}}`,
 					`{"sessionUpdate":"usage_update","used":19,"size":1048576}`,
 				} {
+					if os.Getenv("CPA_TEST_DROP_USAGE") == "1" {
+						continue
+					}
 					if err := encoder.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": sid, "update": json.RawMessage(update)}}); err != nil {
 						return err
 					}
-				}
-				// As in agy, the ACP permission round trip orders the usage update
-				// before tools/call arrives on the separate MCP connection.
-				permission := fmt.Sprintf(`{"jsonrpc":"2.0","id":99,"method":"session/request_permission","params":{"sessionId":%q,"toolCall":{"name":"mcp_ide-tools_lookup"},"options":[{"optionId":"once","kind":"allow_once"}]}}`, sid)
-				if err := encoder.Encode(json.RawMessage(permission)); err != nil {
-					return err
-				}
-				var approval acpMessage
-				if err := decoder.Decode(&approval); err != nil || !strings.Contains(string(approval.Result), `"optionId":"once"`) {
-					return fmt.Errorf("native call was not approved: %s, %v", approval.Result, err)
 				}
 			} else {
 				home, err := os.UserHomeDir()
@@ -143,6 +137,11 @@ func fakeMCPAgent() error {
 				}
 			}
 			for i := 0; i < 2; i++ {
+				if turnUsage {
+					if err := fakeMCPApproval(encoder, decoder, sid, i); err != nil {
+						return err
+					}
+				}
 				reply, err := rpc(i+3, "tools/call", map[string]any{"name": "lookup", "arguments": map[string]int{"step": i}})
 				if err != nil || reply.Error != nil {
 					return fmt.Errorf("tool reply: %v, %v", err, reply.Error)
@@ -162,6 +161,31 @@ func fakeMCPAgent() error {
 			return err
 		}
 	}
+}
+
+// The CLI runs the same hook before and after the ACP permission round trip.
+func fakeMCPApproval(encoder *json.Encoder, decoder *json.Decoder, sid string, i int) error {
+	hook := fmt.Sprintf(`{"stepIdx":%d,"toolCall":{"name":"mcp_ide-tools_lookup","id":"tool-%d"}}`, 10+i, i)
+	run := func() error {
+		cmd := exec.Command("nc", "gate")
+		cmd.Stdin = strings.NewReader(hook)
+		if out, err := cmd.Output(); err != nil || !strings.Contains(string(out), `"decision":"allow"`) {
+			return fmt.Errorf("gate approval: %s, %v", out, err)
+		}
+		return nil
+	}
+	if err := run(); err != nil {
+		return err
+	}
+	permission := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"session/request_permission","params":{"sessionId":%q,"toolCall":{"toolCallId":"tool-%d","name":"mcp_ide-tools_lookup"},"options":[{"optionId":"once","kind":"allow_once"}]}}`, 99+i, sid, i)
+	if err := encoder.Encode(json.RawMessage(permission)); err != nil {
+		return err
+	}
+	var approval acpMessage
+	if err := decoder.Decode(&approval); err != nil || !strings.Contains(string(approval.Result), `"optionId":"once"`) {
+		return fmt.Errorf("native call was not approved: %s, %v", approval.Result, err)
+	}
+	return run()
 }
 
 func ExerciseMCPRoundTrip(t *testing.T, checkAccount func([]byte)) {

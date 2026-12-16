@@ -56,9 +56,13 @@ func TestNativeToolResponseUsageByClient(t *testing.T) {
 				}
 			}
 			var reply wireResponse
+			var measurements []UsageMeasurement
 			done := make(chan error, 1)
 			_, err := StartStream(req, StreamOutput{
 				Emit: func(_ string, frame []byte) error {
+					if strings.Contains(string(frame), "usage_measurements") {
+						return fmt.Errorf("host measurements leaked into SSE")
+					}
 					_, data, _ := strings.Cut(string(frame), "data: ")
 					var event struct {
 						Type     string
@@ -73,6 +77,10 @@ func TestNativeToolResponseUsageByClient(t *testing.T) {
 					return nil
 				},
 				Close: func(_ string, err error) { done <- err },
+				CloseWithUsage: func(_ string, err error, usage []UsageMeasurement) {
+					measurements = usage
+					done <- err
+				},
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -82,6 +90,17 @@ func TestNativeToolResponseUsageByClient(t *testing.T) {
 			}
 			input := []responseObject{{"role": "user", "content": "use the lookup tool"}}
 			for step, want := range []struct{ input, output, cached, reasoning int }{{15, 4, 5, 3}, {0, 0, 0, 0}, {12, 3, 10, 2}} {
+				metrics := mcpMeasurementValues(t, measurements)
+				state := []string{"reported", "continuation", "reported"}[step]
+				if metrics["mcp."+state] != 1 {
+					t.Fatalf("step %d, want %s: %v", step, state, metrics)
+				}
+				if _, ok := metrics["mcp.first_frame_ms"]; ok != (step == 0) {
+					t.Fatalf("step %d: unexpected first frame timing %v", step, metrics)
+				}
+				if _, ok := metrics["mcp.resume_ms"]; ok != (step > 0) {
+					t.Fatalf("step %d: unexpected resume timing %v", step, metrics)
+				}
 				u := reply.Usage
 				if u.InputTokens != want.input || u.OutputTokens != want.output || u.InputDetails.Cached != want.cached || u.TotalTokens != want.input+want.output || len(reply.Output) != 1 {
 					t.Fatalf("step %d response: %+v", step, reply)
@@ -116,6 +135,10 @@ func TestNativeToolResponseUsageByClient(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				measurements = res.UsageMeasurements
+				if strings.Contains(string(res.Payload), "usage_measurements") {
+					t.Fatal("host measurements leaked into the response")
+				}
 				reply = wireResponse{}
 				if err := json.Unmarshal(res.Payload, &reply); err != nil {
 					t.Fatal(err)
@@ -146,7 +169,7 @@ func TestMCPFullCatalogBudgetBoundary(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer plan.release()
-		if (plan.nativeCatalog != nil) != (delta <= 0) {
+		if plan.nativeCatalog == nil || !plan.nativeCatalog.fits() || (plan.nativeCatalog.tier == catalogFull) != (delta <= 0) {
 			t.Fatalf("incorrect transport at %d bytes", mcpCatalogBytes+delta)
 		}
 		if delta <= 0 {
@@ -154,7 +177,7 @@ func TestMCPFullCatalogBudgetBoundary(t *testing.T) {
 			if !strings.HasSuffix(native.Description, desc) || plan.nativeCatalog.names[native.Name] != name {
 				t.Fatalf("changed the native description or alias at %d bytes", mcpCatalogBytes+delta)
 			}
-		} else if !strings.Contains(plan.full[0]["text"].(string), string(raw)) {
+		} else if !strings.Contains(plan.chatReq.nativeContext, desc) || plan.nativeCatalog.tier != catalogCompact || len(plan.nativeCatalog.tools) != 1 {
 			t.Fatal("fallback lost part of the original definition")
 		}
 	}
@@ -173,14 +196,14 @@ func TestMCPSchemaAloneExceedsBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer plan.release()
-	if plan.nativeCatalog != nil || !strings.Contains(plan.full[0]["text"].(string), string(spec)) {
+	if plan.nativeCatalog == nil || plan.nativeCatalog.tier != catalogWrapped || plan.nativeCatalog.wrapper != "relay_call" || !strings.Contains(plan.chatReq.nativeContext, strings.Repeat("x", mcpCatalogBytes)) {
 		t.Fatal("oversized schema did not reach the prompt intact")
 	}
 }
 
-func TestMCPOversizedRequestDeliversOriginalTools(t *testing.T) {
+func TestPromptOversizedRequestDeliversOriginalTools(t *testing.T) {
 	cfg, _, _, promptLog := setupFakeACP(t)
-	cfg.ACPToolTransport = "mcp"
+	cfg.ACPToolTransport = "prompt"
 	SetConfig(cfg)
 	replyFile := filepath.Join(t.TempDir(), "reply.json")
 	t.Setenv("ACP_TEST_REPLY_FILE", replyFile)
@@ -285,19 +308,16 @@ func TestMCPOversizedCatalogHonorsToolChoice(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer plan.release()
-	prompt := plan.full[0]["text"].(string)
-	if !strings.Contains(prompt, string(tools[0])) || strings.Contains(prompt, string(tools[1])) || !strings.Contains(prompt, requiredToolInstruction) {
-		t.Fatal("named tool fallback changed the permitted tool set or omitted the requirement")
+	blocks, err := plan.ensureFull()
+	if err != nil {
+		t.Fatal(err)
 	}
-	replyFile := filepath.Join(t.TempDir(), "reply.json")
-	t.Setenv("ACP_TEST_REPLY_FILE", replyFile)
-	for _, reply := range []string{"plain text", `[{"name":"small","arguments":{}}]`} {
-		if err := os.WriteFile(replyFile, mustRawText(t, reply), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := executeNonStreamACP(req, cfg, opts); mcpErrorStatus(err) != http.StatusBadGateway {
-			t.Fatalf("accepted %q for named choice: %v", reply, err)
-		}
+	prompt := blocks[0]["text"].(string)
+	if !strings.Contains(prompt, strings.Repeat("x", mcpCatalogBytes)) || strings.Contains(prompt, "only when selected") || !strings.Contains(prompt, requiredToolInstruction) || strings.Contains(prompt, "CLIENT-SIDE TOOL CALLING") {
+		t.Fatal("named choice did not preserve the MCP contract")
+	}
+	if plan.nativeCatalog.exposed("small") || !plan.nativeCatalog.exposed("big") {
+		t.Fatal("incorrect tool visibility")
 	}
 	if _, err := planACP(fallbackRequest(t, append(tools, tools[0]), "auto"), opts, cfg); mcpErrorStatus(err) != http.StatusBadRequest {
 		t.Fatalf("oversized duplicate catalog: %v", err)
@@ -329,7 +349,7 @@ fi
 }
 
 func TestMCPResultWithOversizedCatalogReplaysOnce(t *testing.T) {
-	cfg, promptLog := setupMCPAndPromptAgents(t)
+	cfg, _ := setupMCPAndPromptAgents(t)
 	opts := agyOptions{HasTools: true}
 	req := fallbackRequest(t, []json.RawMessage{fallbackTool("lookup", "private_schema_marker")}, "auto")
 	first, err := executeNonStreamACP(req, cfg, opts)
@@ -366,53 +386,19 @@ func TestMCPResultWithOversizedCatalogReplaysOnce(t *testing.T) {
 	if _, pending := MCPCallOwner(callID); !pending {
 		t.Fatal("preflight consumed the pending result")
 	}
-	result, err := executeNonStreamACP(req, cfg, opts)
-	if err != nil || result.nativeMCP || result.ConversationID == first.ConversationID {
-		t.Fatalf("replay: %+v, %v", result, err)
+	plan, err := planACP(req, opts, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plan.release()
+	if plan.nativeCatalog == nil || plan.nativeCatalog.tier != catalogCompact || plan.opts.ConversationID != "" || len(plan.resumeNative) > 0 {
+		t.Fatal("changed catalog should replay in a new isolated native turn")
 	}
 	if _, err := executeNonStreamACP(req, cfg, opts); mcpErrorStatus(err) != http.StatusConflict {
 		t.Fatalf("accepted a second delivery of the same result: %v", err)
 	}
-	log, err := os.ReadFile(promptLog)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Count(string(log), "already ran lookup") != 1 || !strings.Contains(string(log), "Prior assistant tool calls:") {
-		t.Fatal("expected one prompt replay with the original call and its result")
-	}
-
-	chat.Messages = append(chat.Messages,
-		chatMessage{Role: "assistant", Content: mustRawText(t, result.Response)},
-		chatMessage{Role: "user", Content: mustRawText(t, "next question")},
-	)
-	req.Payload, err = marshalTestTurn(chat)
-	if err != nil {
-		t.Fatal(err)
-	}
-	opts.ConversationID = ""
-	follow, err := planACP(req, opts, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer follow.release()
-	if follow.reuse == nil || follow.reuse.sessionID != result.ConversationID ||
-		strings.Contains(follow.follow[0]["text"].(string), string(chat.Tools[1])) {
-		t.Fatal("expected the replayed session to remember its oversized catalog")
-	}
-
-	chat.Tools = chat.Tools[:1]
-	req.Payload, err = marshalTestTurn(chat)
-	if err != nil {
-		t.Fatal(err)
-	}
-	opts.ConversationID = result.ConversationID
-	small, err := planACP(req, opts, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer small.release()
-	blocks, err := small.ensureFull()
-	if err != nil || small.nativeCatalog == nil || !strings.Contains(blocks[0]["text"].(string), mcpInstructions) {
-		t.Fatalf("small catalog after prompt fallback did not select native tools: %v", err)
+	prompt := plan.full[0]["text"].(string)
+	if strings.Count(prompt, "already ran lookup") != 1 || !strings.Contains(prompt, "Prior assistant tool calls:") || !strings.Contains(prompt, strings.Repeat("x", mcpCatalogBytes)) {
+		t.Fatal("incomplete replay")
 	}
 }

@@ -185,6 +185,12 @@ func buildACPBlocks(chatReq turnRequest, opts agyOptions, cfg Config) ([]acpProm
 	if err != nil {
 		return nil, nil, err
 	}
+	// Tool definitions must arrive in full even if the operator disabled splitting.
+	contextTools := chatReq.nativeContext != "" || !chatReq.nativeTools && len(chatReq.Tools) > 0 && chatReq.promptToolNotice == ""
+	if cfg.MaxPromptBytes == 0 && contextTools && len(prompt) > acpTextBudget {
+		releaseMediaRefs(mediaPathsFromBlocks(attachments))
+		return nil, nil, promptTooLargeErrorWithContext(len(prompt), acpTextBudget, len(chatReq.Messages), len(chatReq.Tools))
+	}
 	if cfg.MaxPromptBytes > 0 && cfg.MaxPromptAction == PromptActionError && len(prompt) > cfg.MaxPromptBytes {
 		releaseMediaRefs(mediaPathsFromBlocks(attachments))
 		log.Printf("cpa-agy-relay: rejecting oversized acp prompt (%d bytes > max_prompt_bytes=%d, messages=%d, tools=%d, model=%s)", len(prompt), cfg.MaxPromptBytes, len(chatReq.Messages), len(chatReq.Tools), opts.NativeModel)

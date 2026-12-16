@@ -27,6 +27,7 @@ type turnRequest struct {
 	parallel                  *bool
 	maxOutput                 int
 	nativeTools, requiredTool bool
+	nativeContext             string
 	promptToolNotice          string // Set only on the render copy for a known live session.
 	hostedWebSearch           bool
 }
@@ -235,6 +236,7 @@ func (t *turnRequest) addItem(raw json.RawMessage) error {
 		}
 		msg.Role = "tool"
 		msg.ToolCallID = i.CallID
+		msg.outputKind = i.Type
 		msg.Content = i.Output
 		if i.Type == "tool_search_output" {
 			for _, tool := range i.Tools {

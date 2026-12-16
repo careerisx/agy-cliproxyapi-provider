@@ -45,9 +45,9 @@ func (r *mcpTurnRegistry) finish(t *mcpTurn) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.live, t)
-	for id, w := range r.waiting {
+	for _, w := range r.waiting {
 		if w.turn == t {
-			r.removeLocked(id, w)
+			r.removeLocked(w)
 		}
 	}
 }
@@ -71,18 +71,31 @@ func (r *mcpTurnRegistry) park(t *mcpTurn, call *mcpInvocation, history string) 
 	if err := t.ctx.Err(); err != nil {
 		return err
 	}
-	id := call.call.ID
+	if len(call.calls) == 0 || len(call.calls) > MaxMCPBatchCalls {
+		return errors.New("invalid MCP invocation size")
+	}
 	w := &mcpWaiter{turn: t, call: call, history: history}
-	w.timer = time.AfterFunc(mcpResultTimeout, func() {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		if r.waiting[id] == w {
-			delete(r.waiting, id)
-			t.cancel()
+	seen := make(map[string]bool, len(call.calls))
+	for _, child := range call.calls {
+		if child.ID == "" || seen[child.ID] || r.waiting[child.ID] != nil {
+			return errors.New("duplicate MCP call ID")
 		}
-	})
-	r.waiting[id] = w
+		seen[child.ID] = true
+	}
+	for _, child := range call.calls {
+		r.waiting[child.ID] = w
+	}
+	w.timer = time.AfterFunc(mcpResultTimeout, func() { r.expire(w) })
 	return nil
+}
+
+func (r *mcpTurnRegistry) expire(w *mcpWaiter) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.waiting[w.call.calls[0].ID] == w {
+		r.removeLocked(w)
+		w.turn.cancel()
+	}
 }
 
 func (r *mcpTurnRegistry) owner(id string) (string, bool) {
@@ -110,7 +123,7 @@ func (r *mcpTurnRegistry) claim(id, scope string) (*mcpWaiter, error) {
 	if err != nil {
 		return nil, err
 	}
-	r.removeLocked(id, w)
+	r.removeLocked(w)
 	return w, nil
 }
 
@@ -124,8 +137,10 @@ func (r *mcpTurnRegistry) lookupLocked(id, scope string) (*mcpWaiter, error) {
 	return w, nil
 }
 
-func (r *mcpTurnRegistry) removeLocked(id string, w *mcpWaiter) {
-	delete(r.waiting, id)
+func (r *mcpTurnRegistry) removeLocked(w *mcpWaiter) {
+	for _, child := range w.call.calls {
+		delete(r.waiting, child.ID)
+	}
 	w.timer.Stop()
 }
 
@@ -137,3 +152,25 @@ func (r *mcpTurnRegistry) cancelCall(id, scope string) {
 
 // MCPCallOwner identifies the account with a pending native tool result.
 func MCPCallOwner(id string) (string, bool) { return mcpTurns.owner(id) }
+
+// MCPResultOwner checks the entire result set before the scheduler picks an
+// account. The executor still rechecks client, history and unclaimed IDs.
+func MCPResultOwner(ids []string) (string, bool) {
+	if len(ids) == 0 || len(ids) > MaxMCPBatchCalls {
+		return "", false
+	}
+	mcpTurns.mu.Lock()
+	defer mcpTurns.mu.Unlock()
+	w := mcpTurns.waiting[ids[0]]
+	if w == nil || w.turn.ctx.Err() != nil || len(w.call.calls) != len(ids) {
+		return "", false
+	}
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if mcpTurns.waiting[id] != w || seen[id] {
+			return "", false
+		}
+		seen[id] = true
+	}
+	return w.turn.authID, true
+}

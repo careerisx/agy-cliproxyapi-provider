@@ -3,6 +3,7 @@ package agy
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/longafterx/cpa-agy-relay/internal/process"
 )
@@ -26,6 +27,7 @@ type Model struct {
 }
 
 type Request struct {
+	received        time.Time
 	turn            *turnRequest
 	output          StreamOutput
 	AuthID          string
@@ -45,9 +47,10 @@ type Request struct {
 }
 
 type Response struct {
-	Payload  []byte         `json:"Payload"`
-	Headers  http.Header    `json:"Headers,omitempty"`
-	Metadata map[string]any `json:"Metadata,omitempty"`
+	UsageMeasurements []UsageMeasurement `json:"usage_measurements,omitempty"`
+	Payload           []byte             `json:"Payload"`
+	Headers           http.Header        `json:"Headers,omitempty"`
+	Metadata          map[string]any     `json:"Metadata,omitempty"`
 }
 
 type StreamResponse struct {
@@ -62,8 +65,9 @@ type streamChunk struct {
 
 // StreamOutput delivers encoded chunks and the terminal status to a caller.
 type StreamOutput struct {
-	Emit  func(streamID string, payload []byte) error
-	Close func(streamID string, err error)
+	CloseWithUsage func(streamID string, err error, usage []UsageMeasurement)
+	Emit           func(streamID string, payload []byte) error
+	Close          func(streamID string, err error)
 }
 
 // Shutdown releases processes on the native ABI shutdown callback.

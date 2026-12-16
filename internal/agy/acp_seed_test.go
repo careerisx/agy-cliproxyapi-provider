@@ -134,14 +134,27 @@ func TestACPSeedInterruptAndVersionGate(t *testing.T) {
 func TestACPSeedWaitsForWriteAndLimitsCancelRetries(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
+	dir, err := guardedWorkdir(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
 	c := &acpClient{
-		writeCh: make(chan acpWriteReq, 16),
-		pending: make(map[int64]chan acpReply),
-		dead:    make(chan struct{}),
+		guardDir: dir,
+		writeCh:  make(chan acpWriteReq, 16),
+		pending:  make(map[int64]chan acpReply),
+		dead:     make(chan struct{}),
 	}
 	done := make(chan error, 1)
 	go func() { done <- sendACPSeed(ctx, c, "seed", "prefix") }()
-	prompt := <-c.writeCh
+	var prompt acpWriteReq
+	select {
+	case prompt = <-c.writeCh:
+	case err := <-done:
+		t.Fatalf("premature end of seed: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
 	var request acpMessage
 	if err := json.Unmarshal(prompt.data, &request); err != nil || request.Method != "session/prompt" {
 		t.Fatal("expected prompt as first frame")

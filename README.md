@@ -4,7 +4,7 @@ English · [简体中文](README.zh-CN.md)
 
 AgyRelay connects CLIProxyAPI (CPA) to Google Antigravity through the official `agy` executable. CPA registers the plugin as **`cpa-agy-relay`** and publishes models under **`agy-relay/`**, for example `agy-relay/gemini-4-neon`. The models available to each account come from its own CLI session.
 
-AgyRelay sends every model request through ACP. The plugin reuses an `agy acp` process for ordinary requests and sends long prompts in parts within the same session. By default, AgyRelay exposes client tools through MCP. Catalogs over 54,000 bytes use prompt transport, which reuses unchanged tool definitions in the same live session.
+AgyRelay sends model requests through ACP. Ordinary requests can reuse a resident process. Client tools use native MCP by default, including large catalogs. Clients approve and execute each action. Optional batching can deliver several independent actions in a single response.
 
 CPA forwards `/v1/responses` requests to AgyRelay in OpenAI Responses format. Its built-in translators also let Chat Completions, Claude Messages and Gemini clients use the same executor. Each enabled `agy-relay` credential provides access to its signed-in account home. The official CLI handles Google sign-in and upstream requests.
 
@@ -194,24 +194,25 @@ Reasoning effort can be configured via:
 | Field | Default | Description |
 | --- | --- | --- |
 | `binary_path` | `agy` | Official Antigravity CLI executable or absolute path. |
-| `workdir` | empty | Working directory given to the `agy` process. Set this to the project that Antigravity is allowed to work in. |
+| `workdir` | empty | Base directory for media handling and session scoping. ACP processes and sessions use private directories. |
 | `request_timeout` | `30m` | Time budget for an ACP turn or a native MCP tool chain. Use a positive duration. |
-| `dangerously_skip_permissions` | `false` | Adds `--dangerously-skip-permissions`. This auto-approves all Antigravity tool permission requests. |
+| `dangerously_skip_permissions` | `false` | Legacy setting accepted for compatibility. Forwarded ACP requests always enforce client permissions. |
 | `sandbox` | `false` | Adds Antigravity's `--sandbox` flag. |
 | `reasoning_effort` | empty | Default reasoning effort for ACP model selection (`low`, `medium`, `high`, `xhigh`, `max`). |
 | `limits_tracking` | `true` | Track account quota through the CLI (agy 1.1.11 or later). A lookup consumes no model tokens. |
 | `limits_refresh_interval` | `1m` | How long cached limits stay fresh (minimum `10s`). Limits are also refreshed after any quota error. |
 | `enforce_limits` | `false` | Reject requests with HTTP 429 (`agy_quota_exhausted`, retryable) when the model's quota group is known to be exhausted, without starting `agy`. Off by default because paid plans may continue on AI credits after a limit is reached. |
-| `max_prompt_bytes` | `150000` | Byte threshold for the `error` action. Setting this to `0` disables rejection and ACP segmentation. |
+| `max_prompt_bytes` | `150000` | Byte threshold for the `error` action. Zero disables segmentation. Tool definitions in context must still fit in one block when segmentation is disabled. |
 | `max_prompt_action` | `split` | `split` accepts long prompts. `error` rejects prompts above the byte threshold with HTTP 413. Both segment accepted text over 112 KiB when the threshold is nonzero. |
 | `stream_keepalive_interval` | `15s` | Optional duration (minimum `15s`; `0s` disables) to emit no-op streaming content deltas (`""`) while waiting on `agy` after turn initialization, preventing idle client or reverse-proxy timeouts on long turns. |
-| `acp_tool_transport` | `mcp` | Use native MCP for catalogs up to 54,000 bytes. Larger catalogs use prompt transport. Select `prompt` to always send tools in the prompt. |
+| `acp_tool_transport` | `mcp` | Keep tool calls native at all catalog sizes. Select `prompt` for isolated text-based tool calling. |
+| `mcp_batch` | `false` | Offer up to eight independent actions per MCP request if the client explicitly sets `parallel_tool_calls: true`. |
 | `conv_debug_file` | empty | Optional JSONL log file path for troubleshooting ACP session lookup/store fingerprints (contains message excerpts; enable only during short debugging sessions). |
 | `accounts_dir` | empty | Directory holding one agy home per account. Accounts added from the panel go here (`~/.agy-relay-accounts` when empty). See [Multiple accounts](#multiple-accounts). |
 
 With a nonzero `max_prompt_bytes`, accepted text larger than 112 KiB is split at UTF-8 boundaries. The plugin sends each part to the same agy session. It cancels generation for each intermediate part and waits for the prompt to finish. Only the final part carries media and streams the answer. The text budget includes any client tool definitions sent in that prompt.
 
-This works with agy 1.5.17 or later. Older or unrecognized versions return HTTP 413 for text requiring multiple parts. With `max_prompt_action: error`, text above the configured limit is rejected before splitting. Setting `max_prompt_bytes: 0` sends all text inline in one prompt and allows agy's own truncation to apply.
+This requires agy 1.5.17 or later. Older or unrecognized versions return HTTP 413 for text requiring multiple parts. With `max_prompt_action: error`, text above the configured limit is rejected before splitting. With `max_prompt_bytes: 0`, a prompt carrying tool definitions or native tool instructions over the 112 KiB inline budget returns HTTP 413. Other inline text may be truncated by agy.
 
 
 ### Usage limits
@@ -309,15 +310,15 @@ Things to know:
 
 ### Permission safety
 
-`dangerously_skip_permissions` is deliberately **off by default**. When enabled, Antigravity can auto-approve tool calls including file writes and shell commands. Prefer Antigravity's scoped permission rules when possible.
+All forwarded ACP requests use a private process and session directory, disable default customizations and keep automatic approvals off. A pre-tool hook blocks local tools. Only active, registered ide-tools functions can receive one-time MCP approval. Prompt mode denies all native tools, including during format repair. Missing or changed hook configuration stops prompt delivery.
 
-Do not expose a CLIProxyAPI instance using this plugin to untrusted users unless you understand the consequences. A remote prompt may cause the `agy` process to operate on the configured `workdir` according to the permissions of the OS user running CLIProxyAPI and the permission policy configured in Antigravity.
+These checks rely on the installed CLI honoring its hooks. Restrict access to the service and run it with minimal operating system privileges.
 
 ## Compatibility and limitations
 
 ### Working directory
 
-`workdir` is currently global for the plugin configuration. If one CLIProxyAPI instance serves several unrelated repositories, set `workdir` to a shared base path or configure per-instance plugins.
+The plugin uses `workdir` for media handling and session identity. Clients retain their own working directories and file access policies.
 
 ### Latency
 
@@ -350,7 +351,45 @@ When agy advertises the ACP `turnUsage` capability (verified with agy 1.5.31), A
 
 Older versions without `turnUsage` use the session’s compact transcript for input, cached input and output. The transcript has no separate reasoning count, so AgyRelay omits the breakdown when it cannot attribute it to a generation. If the transcript is unavailable, the final ACP response supplies the usage.
 
-With `mcp`, AgyRelay applies `tool_choice` and measures the complete serialized MCP catalog before starting the turn. At **54,000 bytes or less**, a private `agy acp --ide-mcp-port` process receives the catalog through the embedded stdio relay. Above that budget, AgyRelay selects prompt transport for the request. The first turn sends the full tool descriptions and parameter schemas. Later turns in the same live session send a short reminder while the definitions and calling constraints match. A changed catalog or a session replay sends the full current definitions again. The usual prompt size and segmentation settings apply.
+If `thoughtTokens` is missing, the plugin preserves valid input, cached input and output. It omits the reasoning breakdown when either boundary is unknown and reports `mcp.reasoning_unknown` to CPA. An explicit zero is preserved. A missing first sample gets up to 40 ms to arrive. A later cumulative sample can settle any outstanding difference in memory. Cancellation with unconfirmed usage produces a warning.
+
+On hosts supporting `usage_measurements`, each successful native MCP request carries one status in the executor response or stream close callback. CPA prefixes the name with `cpa-agy-relay:`. These measurements stay out of client response bodies and SSE events.
+
+| Measurement | Meaning |
+| --- | --- |
+| `mcp.reported` | The request reports a confirmed increase in token counts. |
+| `mcp.continuation` | A previous handoff already accounted for this generation. With live usage, the CLI hook steps must be consecutive and match the approved calls. |
+| `mcp.pending` | Usage or evidence of a continuation is missing or inconsistent. A dashboard showing only tokens may display zero. |
+
+`mcp.builtin_denied` counts blocked non-client tools. The hook suggests using the matching client function. It sends only the step, call ID and tool name to the authenticated local bridge. Timing measurements cover request preparation (`mcp.prepare_ms`), claiming the pending call (`mcp.resume_ms`), writing the result (`mcp.write_ms`), waiting for the next tool or final answer (`mcp.wait_ms`) and finishing the response (`mcp.emit_ms`). When a write timestamp is unavailable, the wait includes the write. `mcp.first_frame_ms` measures time to the first successful stream callback, including a possible keepalive, and overlaps the other stages.
+
+AGY 1.5.31 delivered ordinary MCP calls one at a time even with `parallel_tool_calls=true`. The relay forwards those calls immediately. The following optional macOS or Linux probe uses system Python 3, a temporary home, a dummy key and a loopback model. Only the probe holds the first result for 1.2 seconds.
+
+```sh
+make mcp-relay
+AGY_MCP_PROBE_BIN="$(command -v agy)" go test -tags 'mcp_embed mcp_probe' -run '^TestMCPBatchDelivery$' -count=1 -v -timeout 60s ./internal/agy
+```
+
+### Large catalogs and optional batches
+
+After applying `tool_choice` and client tool discovery, AgyRelay measures the serialized native list against a 54,000-byte budget. Each tier uses the same private MCP bridge.
+
+1. **Full** keeps the original definitions in MCP.
+2. **Compact** moves top-level descriptions to a reference map in context. Names and parameter schemas stay in MCP.
+3. **Wrapped** supplies the full catalog in context and exposes a single native entry point. This is `relay_call` for single actions or `relay_batch` when batching is enabled. Both validate each name and argument object against the filtered original catalog before returning any calls. External schema references are disabled.
+
+Enable `mcp_batch: true` under `plugins.configs.cpa-agy-relay`. The client must explicitly enable parallel calls and leave tool selection open. A forced tool remains a single call. In the full and compact tiers, the additional `relay_batch` function is omitted on a name collision or budget overflow. The wrapped tier uses a unique name on collision. Requests that depend on earlier results and tool discovery must run separately. The model chooses when to batch. Serial calls can still produce zero-usage continuations.
+
+Each child retains its own Responses call ID and client approval. Return all outputs together, in any order, including denials and errors. The relay pairs them in memory and claims the entire set once. Invalid, partial, expired or repeated sets return HTTP 409. One 150-second deadline covers the set. Disconnects during delivery, cancellation and timeouts invalidate the whole batch.
+
+The first request records `mcp.catalog_full`, `mcp.catalog_compact` or `mcp.catalog_wrapped`. On tool handoffs, `mcp.batch_offered` counts responses where batching was available, `mcp.batch_used` counts responses containing a batch of at least two calls, and `mcp.batch_calls` counts their children. The handoff ratio is distinct from the fraction of tasks that use batching.
+
+For an optional real-model canary, set `AGY_CANARY_BIN` and `AGY_CANARY_HOME` to absolute paths and `AGY_CANARY_MODEL` to an available native model ID. This consumes provider quota. The fixture client performs in-memory lookups only.
+
+```sh
+make mcp-relay
+AGY_LIVE_CANARY=1 go test -tags 'mcp_embed integration' -run '^TestMCPUpstreamCanary$' -count=1 -timeout 9m -v ./internal/agy
+```
 
 When agy calls a tool, CPA returns a client tool call with a unique ID. Send the result with that ID through the usual Responses or Chat Completions API. The client executes the tool under its own permissions. The server keeps the original agy prompt open for the result. A chain can call several tools in succession. Each result has a 150-second deadline and the entire chain uses `request_timeout`. Up to four chains can be live at once. Expired and already answered calls return HTTP 409. A changed tool catalog can be replayed from the supplied transcript. When the answer finishes, the dedicated process exits. A new tool-enabled user turn pays its startup cost again.
 

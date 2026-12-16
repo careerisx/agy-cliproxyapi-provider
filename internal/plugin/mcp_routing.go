@@ -2,8 +2,10 @@ package plugin
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/longafterx/cpa-agy-relay/internal/agy"
@@ -12,7 +14,7 @@ import (
 const mcpRoutingHeader = "X-Agy-Relay-Mcp-Call"
 
 func pickMCPAccount(id string, candidates []schedulerCandidate) (schedulerResponse, error) {
-	owner, ok := agy.MCPCallOwner(id)
+	owner, ok := agy.MCPResultOwner(strings.SplitN(id, ",", agy.MaxMCPBatchCalls+1))
 	if !ok {
 		return schedulerResponse{}, agy.NewError(agy.CodeRequestScoped, "native MCP tool call is no longer waiting", http.StatusConflict)
 	}
@@ -51,52 +53,74 @@ func nativeResultID(body []byte) string {
 			return ""
 		}
 	}
+	var ids []string
 	if len(messages) == 0 && len(envelope.Contents) > 0 {
-		parts := envelope.Contents[len(envelope.Contents)-1].Parts
-		if len(parts) == 1 {
-			reply := parts[0].FunctionResponse
+		for _, part := range envelope.Contents[len(envelope.Contents)-1].Parts {
+			reply := part.FunctionResponse
 			id := reply.ID
 			if id == "" {
 				id = reply.CallID
 			}
-			if validMCPCallID(id) {
-				return id
+			ids = append(ids, id)
+		}
+	} else {
+		for i := len(messages) - 1; i >= 0; i-- {
+			var m struct {
+				Type, Role string
+				CallID     string `json:"call_id"`
+				ToolCallID string `json:"tool_call_id"`
+				Content    json.RawMessage
+			}
+			if json.Unmarshal(messages[i], &m) != nil {
+				break
+			}
+			switch {
+			case m.Type == "function_call_output" || m.Type == "custom_tool_call_output" || m.Type == "tool_search_output":
+				ids = append(ids, m.CallID)
+			case m.Role == "tool":
+				ids = append(ids, m.ToolCallID)
+			case m.Role == "user" && i == len(messages)-1:
+				var parts []struct {
+					Type      string
+					ToolUseID string `json:"tool_use_id"`
+				}
+				if json.Unmarshal(m.Content, &parts) != nil {
+					return ""
+				}
+				for _, part := range parts {
+					if part.Type != "tool_result" {
+						return ""
+					}
+					ids = append(ids, part.ToolUseID)
+				}
+				return nativeRoutingValue(ids)
+			default:
+				return nativeRoutingValue(ids)
 			}
 		}
 	}
-	if len(messages) == 0 {
+	return nativeRoutingValue(ids)
+}
+
+// Only relay-generated hex identifiers can enter the internal header. Mixed
+// or incomplete batches are rejected before delivery, never partly claimed.
+func nativeRoutingValue(ids []string) string {
+	if len(ids) == 0 || !slices.ContainsFunc(ids, validMCPCallID) {
 		return ""
 	}
-	var last struct {
-		Type, Role string
-		CallID     string `json:"call_id"`
-		ToolCallID string `json:"tool_call_id"`
-		Content    json.RawMessage
-	}
-	if json.Unmarshal(messages[len(messages)-1], &last) != nil {
-		return ""
-	}
-	var id string
-	switch {
-	case last.Type == "function_call_output" || last.Type == "custom_tool_call_output" || last.Type == "tool_search_output":
-		id = last.CallID
-	case last.Role == "tool":
-		id = last.ToolCallID
-	case last.Role == "user":
-		var parts []struct {
-			Type      string
-			ToolUseID string `json:"tool_use_id"`
-		}
-		if json.Unmarshal(last.Content, &parts) == nil && len(parts) == 1 && parts[0].Type == "tool_result" {
-			id = parts[0].ToolUseID
+	for _, id := range ids {
+		if len(ids) > agy.MaxMCPBatchCalls || !validMCPCallID(id) {
+			return agy.MCPCallPrefix + "invalid"
 		}
 	}
-	if validMCPCallID(id) {
-		return id
-	}
-	return ""
+	return strings.Join(ids, ",")
 }
 
 func validMCPCallID(id string) bool {
-	return strings.HasPrefix(id, agy.MCPCallPrefix) && len(id) == len(agy.MCPCallPrefix)+32
+	suffix, ok := strings.CutPrefix(id, agy.MCPCallPrefix)
+	if !ok || len(suffix) != 32 {
+		return false
+	}
+	_, err := hex.DecodeString(suffix)
+	return err == nil
 }

@@ -66,13 +66,16 @@ type acpWriteReq struct {
 type acpSink struct {
 	// The ACP reader publishes a cumulative snapshot before the corresponding
 	// MCP call. The bridge reads it independently of the text queue.
-	turnUsage atomic.Pointer[agyUsage]
-	mu        sync.Mutex
-	items     []acpUpdate
-	notify    chan struct{}
+	turnUsage  atomic.Pointer[acpUsageSnapshot]
+	usageReady chan struct{}
+	mu         sync.Mutex
+	items      []acpUpdate
+	notify     chan struct{}
 }
 
-func newACPSink() *acpSink { return &acpSink{notify: make(chan struct{}, 1)} }
+func newACPSink() *acpSink {
+	return &acpSink{notify: make(chan struct{}, 1), usageReady: make(chan struct{}, 1)}
+}
 
 func (s *acpSink) push(u acpUpdate) {
 	s.mu.Lock()
@@ -136,7 +139,7 @@ type acpClient struct {
 	supportsTurnUsage bool
 	resumeMethod      string
 	mcp               *mcpBridge
-	skipPermissions   bool
+	guardDir          string
 	dead              chan struct{}
 	deadOnce          sync.Once
 	deadErr           error
@@ -167,9 +170,6 @@ func (t *tailBuffer) String() string {
 
 func acpArgs(cfg Config) []string {
 	args := []string{"acp"}
-	if cfg.DangerouslySkipPermissions {
-		args = append(args, "--dangerously-skip-permissions")
-	}
 	if cfg.Sandbox {
 		args = append(args, "--sandbox")
 	}
@@ -253,6 +253,9 @@ func (c *acpClient) readLoop(out io.Reader) {
 		// agy spawns a language-server child in its process group; reap the whole group.
 		process.KillTree(c.cmd)
 		_ = c.cmd.Wait()
+		if c.guardDir != "" {
+			_ = os.RemoveAll(c.guardDir)
+		}
 	}()
 	scan := bufio.NewScanner(out)
 	scan.Buffer(make([]byte, 64*1024), 16*1024*1024)
@@ -339,10 +342,8 @@ func (c *acpClient) dispatch(msg acpMessage) {
 func (c *acpClient) answerAgentRequest(msg acpMessage) {
 	if msg.Method == "session/request_permission" {
 		outcome := map[string]any{"outcome": acpPermissionCancel}
-		if (c.mcp == nil && c.skipPermissions) || (c.mcp != nil && c.mcp.permits(msg.Params)) {
-			if id := c.allowOption(msg.Params); id != "" {
-				outcome = map[string]any{"outcome": "selected", "optionId": id}
-			}
+		if id := c.allowOption(msg.Params); id != "" {
+			outcome = map[string]any{"outcome": "selected", "optionId": id}
 		}
 		_ = c.writeWithTimeout(context.Background(), map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"outcome": outcome}}, acpCancelGrace)
 		return
@@ -351,9 +352,16 @@ func (c *acpClient) answerAgentRequest(msg acpMessage) {
 }
 
 func (c *acpClient) allowOption(params json.RawMessage) string {
+	if c.mcp == nil {
+		return ""
+	}
 	var p struct {
 		SessionID string `json:"sessionId"`
-		Options   []struct {
+		ToolCall  struct {
+			ID                    string `json:"toolCallId"`
+			Title, Name, ToolName string
+		}
+		Options []struct {
 			OptionID string `json:"optionId"`
 			Kind     string `json:"kind"`
 		} `json:"options"`
@@ -368,7 +376,8 @@ func (c *acpClient) allowOption(params json.RawMessage) string {
 		return ""
 	}
 	for _, o := range p.Options {
-		if o.Kind == "allow_once" || (c.mcp == nil && strings.HasPrefix(o.Kind, "allow")) {
+		if o.Kind == "allow_once" && o.OptionID != "" &&
+			c.mcp.approve(p.ToolCall.ID, p.ToolCall.Title, p.ToolCall.Name, p.ToolCall.ToolName) {
 			return o.OptionID
 		}
 	}
@@ -450,6 +459,14 @@ func (c *acpClient) call(ctx context.Context, method string, params any) (json.R
 // beginCall writes the complete JSON-RPC frame before returning its reply channel.
 // The caller must forget id if it stops waiting before a reply arrives.
 func (c *acpClient) beginCall(ctx context.Context, method string, params any) (int64, <-chan acpReply, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, nil, err
+	}
+	if method == "session/prompt" {
+		if err := c.checkGuard(); err != nil {
+			return 0, nil, err
+		}
+	}
 	id := c.next.Add(1)
 	ch := make(chan acpReply, 1)
 	c.mu.Lock()
@@ -565,6 +582,9 @@ func (c *acpClient) newSession(ctx context.Context, cwd string) (acpSessionInfo,
 // No output sink is registered during session/load, so replayed history is never streamed as a new reply.
 func (c *acpClient) openSession(ctx context.Context, cwd, id string) (acpSessionInfo, error) {
 	var info acpSessionInfo
+	if c.guardDir != "" {
+		cwd = c.guardDir
+	}
 	method := "session/new"
 	params := map[string]any{"cwd": cwd, "mcpServers": []any{}}
 	if id != "" {
@@ -679,24 +699,62 @@ func (u acpUsage) usage() agyUsage {
 	return result
 }
 
-// Only the ACP reader writes this per-prompt snapshot. Ignore incomplete or
-// regressing updates instead of attributing the same generation twice.
+func (u acpUsage) validCounts(counts agyUsage) bool {
+	// Without either the total or the breakdown, a lone partial counter
+	// cannot distinguish a missing input/output field from a genuine zero.
+	if u.TotalTokens == 0 && u.ThoughtTokens == nil && (counts.InputTokens == 0 || counts.OutputTokens == 0) {
+		return false
+	}
+	return u.InputTokens >= 0 && u.CachedReadTokens >= 0 && counts.InputTokens >= u.InputTokens &&
+		counts.OutputTokens >= 0 && counts.TotalTokens > 0 && counts.TotalTokens >= counts.InputTokens &&
+		(u.TotalTokens == 0 || u.TotalTokens == counts.TotalTokens)
+}
+
+// The ACP reader is the only writer. Publish counters and their validity together
+// so a rejected update cannot turn a genuinely missing sample into a continuation.
+type acpUsageSnapshot struct {
+	agyUsage
+	unknownReasoning bool
+	rejected         bool
+}
+
 func (s *acpSink) recordTurnUsage(wire acpUsage) {
-	if wire.ThoughtTokens == nil || wire.InputTokens < 0 || wire.CachedReadTokens < 0 {
+	prev := s.turnUsage.Load()
+	next := acpUsageSnapshot{agyUsage: wire.usage(), unknownReasoning: wire.ThoughtTokens == nil && wire.OutputTokens > 0}
+	if !wire.validCounts(next.agyUsage) || next.ThinkingTokens < 0 || next.ThinkingTokens > next.OutputTokens ||
+		(prev != nil && !next.follows(*prev)) {
+		if prev != nil && !prev.rejected {
+			bad := *prev
+			bad.rejected = true
+			s.turnUsage.Store(&bad)
+		}
 		return
 	}
-	next := wire.usage()
-	if next.ThinkingTokens < 0 || next.ThinkingTokens > next.OutputTokens || next.TotalTokens <= 0 ||
-		next.InputTokens < wire.InputTokens || next.TotalTokens < next.InputTokens ||
-		(wire.TotalTokens != 0 && wire.TotalTokens != next.TotalTokens) {
-		return
-	}
-	if prev := s.turnUsage.Load(); prev != nil && (next.CacheReadTokens < prev.CacheReadTokens ||
-		wire.InputTokens < prev.InputTokens-prev.CacheReadTokens || next.ThinkingTokens < prev.ThinkingTokens ||
-		next.OutputTokens-next.ThinkingTokens < prev.OutputTokens-prev.ThinkingTokens) {
-		return
+	// A duplicate without the breakdown cannot invalidate a complete snapshot.
+	if prev != nil && next.OutputTokens == prev.OutputTokens && !prev.unknownReasoning && next.unknownReasoning {
+		next.ThinkingTokens = prev.ThinkingTokens
+		next.unknownReasoning = false
 	}
 	s.turnUsage.Store(&next)
+	if prev == nil {
+		select {
+		case s.usageReady <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (next agyUsage) covers(prev agyUsage) bool {
+	return next.CacheReadTokens >= prev.CacheReadTokens && next.OutputTokens >= prev.OutputTokens &&
+		next.InputTokens-next.CacheReadTokens >= prev.InputTokens-prev.CacheReadTokens
+}
+
+func (next acpUsageSnapshot) follows(prev acpUsageSnapshot) bool {
+	if !next.covers(prev.agyUsage) {
+		return false
+	}
+	return next.unknownReasoning || prev.unknownReasoning || (next.ThinkingTokens >= prev.ThinkingTokens &&
+		next.OutputTokens-next.ThinkingTokens >= prev.OutputTokens-prev.ThinkingTokens)
 }
 
 // runACP executes one prompt on the resident agy for cfg's account. onDelta, when set, receives
@@ -894,13 +952,17 @@ func runACPTurn(ctx context.Context, c *acpClient, sessionID string, sink *acpSi
 			if res.StopReason == "refusal" {
 				return agyResult{}, NewError("agy_refusal", "Antigravity refused the request", http.StatusBadRequest), false
 			}
+			counts := res.Usage.usage()
+			if c.mcp != nil && !res.Usage.validCounts(counts) {
+				counts = agyUsage{} // Fall back to the last valid update or transcript.
+			}
 			return agyResult{
 				ConversationID:   sessionID,
 				Status:           "SUCCESS",
 				incomplete:       res.StopReason == "max_tokens",
 				Response:         text.String(),
-				Usage:            res.Usage.usage(),
-				unknownReasoning: c.mcp != nil && c.supportsTurnUsage && res.Usage.ThoughtTokens == nil,
+				Usage:            counts,
+				unknownReasoning: c.mcp != nil && res.Usage.ThoughtTokens == nil,
 			}, nil, false
 		case <-ctx.Done():
 			cancelTurn()

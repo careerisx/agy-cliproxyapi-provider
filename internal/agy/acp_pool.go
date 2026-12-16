@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -227,13 +230,26 @@ func startACP(cfg Config, key string, bridge *mcpBridge) (*acpClient, error) {
 		return nil, NewError("invalid_binary", err.Error(), http.StatusBadRequest)
 	}
 	binPath := ResolveBinaryPath(cfg.BinaryPath)
-	cmd := exec.Command(binPath, acpArgs(cfg)...)
-	if cfg.Workdir != "" {
-		cmd.Dir = cfg.Workdir
+	cmd := exec.Command(binPath, append(acpArgs(cfg), "--include-default-customizations=false")...)
+	var guardDir string
+	if bridge == nil {
+		var err error
+		guardDir, err = guardedWorkdir(false)
+		if err != nil {
+			return nil, fmt.Errorf("install ACP tool guard: %w", err)
+		}
+		cmd.Dir = guardDir
+		defer func() {
+			if cmd.Process == nil {
+				_ = os.RemoveAll(guardDir)
+			}
+		}()
 	}
 	applyAccountEnv(cmd, cfg)
 	if bridge != nil {
 		bridge.configure(cmd)
+	} else if runtime.GOOS == "windows" {
+		cmd.Env = append(cmd.Environ(), "PATH="+guardDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	}
 	process.ConfigureGroup(cmd)
 	// The resident process outlives any request context; Cancel is only valid with CommandContext,
@@ -253,18 +269,19 @@ func startACP(cfg Config, key string, bridge *mcpBridge) (*acpClient, error) {
 		return nil, classifyAgyError(err, stderr.String())
 	}
 	c := &acpClient{
-		mcp:             bridge,
-		key:             key,
-		home:            cfg.AccountHome,
-		cmd:             cmd,
-		in:              in,
-		writeCh:         make(chan acpWriteReq, 16),
-		pending:         map[int64]chan acpReply{},
-		sessions:        map[string]*acpSink{},
-		seeding:         map[string]bool{},
-		skipPermissions: cfg.DangerouslySkipPermissions,
-		dead:            make(chan struct{}),
-		stderr:          stderr,
+		mcp:      bridge,
+		guardDir: guardDir,
+		key:      key,
+		home:     cfg.AccountHome,
+		cmd:      cmd,
+		in:       in,
+		writeCh:  make(chan acpWriteReq, 16),
+		pending:  map[int64]chan acpReply{},
+		sessions: map[string]*acpSink{},
+		seeding:  map[string]bool{},
+
+		dead:   make(chan struct{}),
+		stderr: stderr,
 	}
 	go c.writeLoop()
 	go c.readLoop(out)

@@ -7,19 +7,18 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/longafterx/cpa-agy-relay/internal/mcpgate"
 	"github.com/longafterx/cpa-agy-relay/internal/toolcall"
 )
 
@@ -36,8 +35,11 @@ func mcpSecret(n int) string {
 }
 
 type mcpInvocation struct {
-	call   toolcall.Call
-	answer chan []map[string]any
+	calls   []toolcall.Call
+	wrapped bool
+	answer  chan []map[string]any
+	step    int
+	written atomic.Pointer[time.Time]
 }
 
 type mcpBridge struct {
@@ -50,33 +52,18 @@ type mcpBridge struct {
 	listOnce   sync.Once
 	active     atomic.Bool
 	calls      chan *mcpInvocation
+	gateMu     sync.Mutex
+	gate       mcpgate.Hook
+	approved   mcpgate.Tool
+	denied     atomic.Int64
 }
 
 func newMCPBridge(ctx context.Context, abort context.CancelFunc, catalog mcpCatalog) (*mcpBridge, error) {
-	if len(relayBinary) == 0 {
-		return nil, errors.New("MCP relay is missing; build with make build")
-	}
-	dir, err := os.MkdirTemp("", "cpa-agy-relay-mcp-*")
+	dir, err := guardedWorkdir(true)
 	if err != nil {
 		return nil, err
 	}
-	name := "nc"
-	if runtime.GOOS == "windows" {
-		name = "nc.exe"
-	}
-	exe := filepath.Join(dir, name)
-	err = os.WriteFile(exe, relayBinary, 0700)
-	if err == nil {
-		err = os.Mkdir(filepath.Join(dir, ".agents"), 0700)
-	}
-	if err == nil {
-		// The hook inherits our private PATH. No user-controlled paths or arguments enter the shell.
-		data := []byte(`{"relay-client-tools":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"nc gate","timeout":10}]}]}}`)
-		err = os.WriteFile(filepath.Join(dir, ".agents", "hooks.json"), data, 0600)
-	}
-	if err == nil {
-		err = os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte(mcpInstructions), 0600)
-	}
+	err = os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte(mcpInstructions), 0600)
 	if err != nil {
 		_ = os.RemoveAll(dir)
 		return nil, err
@@ -96,7 +83,7 @@ func newMCPBridge(ctx context.Context, abort context.CancelFunc, catalog mcpCata
 
 func (b *mcpBridge) configure(cmd *exec.Cmd) {
 	cmd.Dir = b.dir
-	cmd.Args = append(cmd.Args, "--ide-mcp-port", fmt.Sprint(b.listener.Addr().(*net.TCPAddr).Port), "--include-default-customizations=false")
+	cmd.Args = append(cmd.Args, "--ide-mcp-port", fmt.Sprint(b.listener.Addr().(*net.TCPAddr).Port))
 	cmd.Env = append(cmd.Environ(), "PATH="+b.dir+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"CPA_AGY_RELAY_MCP_ADDR="+b.listener.Addr().String(), "CPA_AGY_RELAY_MCP_TOKEN="+b.token)
 }
@@ -115,23 +102,53 @@ func (b *mcpBridge) serve() {
 
 var ideToolTitle = regexp.MustCompile(`^(?:mcp\(ide-tools/([A-Za-z0-9_-]+)\)|(?:mcp )?"?ide-tools/([A-Za-z0-9_-]+)"?|mcp_ide-tools_([A-Za-z0-9_-]+))\??$`)
 
-func (b *mcpBridge) permits(raw json.RawMessage) bool {
+// The CLI can run the same pre-tool hook twice. Keep only the current step
+// and require a matching ACP approval before using it as accounting evidence.
+func (b *mcpBridge) observeGate(raw json.RawMessage) {
+	var g mcpgate.Hook
+	if !b.active.Load() || json.Unmarshal(raw, &g) != nil || !g.Valid() {
+		return
+	}
+	b.gateMu.Lock()
+	defer b.gateMu.Unlock()
+	if b.gate == g {
+		return
+	}
+	b.gate = g
+	if !strings.HasPrefix(g.ToolCall.Name, mcpgate.Prefix) {
+		b.denied.Add(1)
+	}
+}
+
+func (b *mcpBridge) approvedStep(name string) int {
+	b.gateMu.Lock()
+	defer b.gateMu.Unlock()
+	g, approved := b.gate, b.approved
+	b.gate = mcpgate.Hook{}
+	b.approved = mcpgate.Tool{}
+	if approved == g.ToolCall && g.ToolCall.Name == mcpgate.Prefix+name {
+		return g.Step
+	}
+	return 0
+}
+
+func (b *mcpBridge) approve(id string, titles ...string) bool {
 	if !b.active.Load() {
 		return false
 	}
-	var p struct {
-		ToolCall struct{ Title, Name, ToolName string }
-	}
-	if json.Unmarshal(raw, &p) != nil {
-		return false
-	}
-	for _, title := range []string{p.ToolCall.Title, p.ToolCall.Name, p.ToolCall.ToolName} {
+	b.gateMu.Lock()
+	defer b.gateMu.Unlock()
+	b.approved = mcpgate.Tool{}
+	for _, title := range titles {
 		match := ideToolTitle.FindStringSubmatch(strings.TrimSpace(title))
 		if match == nil {
 			continue
 		}
 		for _, name := range match[1:] {
-			if _, ok := b.catalog.names[name]; ok {
+			if b.catalog.exposed(name) {
+				if id != "" && len(id) <= mcpgate.MaxIDBytes {
+					b.approved = mcpgate.Tool{ID: id, Name: mcpgate.Prefix + name}
+				}
 				return true
 			}
 		}
@@ -155,7 +172,7 @@ func (b *mcpBridge) serveConn(conn net.Conn) {
 	scan := bufio.NewScanner(r)
 	scan.Buffer(make([]byte, 8192), 16<<20)
 	var writeMu sync.Mutex
-	reply := func(id json.RawMessage, result any, code int, description string) {
+	reply := func(id json.RawMessage, result any, code int, description string) bool {
 		v := map[string]any{"jsonrpc": "2.0", "id": id}
 		if code != 0 {
 			v["error"] = map[string]any{"code": code, "message": description}
@@ -167,7 +184,9 @@ func (b *mcpBridge) serveConn(conn net.Conn) {
 		_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 		if err := json.NewEncoder(conn).Encode(v); err != nil {
 			cancel()
+			return false
 		}
+		return true
 	}
 	// Keep the reader responsive to cancellation while a tools/call is parked.
 	var pendingMu sync.Mutex
@@ -192,6 +211,10 @@ func (b *mcpBridge) serveConn(conn net.Conn) {
 			continue
 		}
 		switch msg.Method {
+		case mcpgate.Method:
+			b.observeGate(msg.Params)
+			reply(msg.ID, struct{}{}, 0, "")
+			return
 		case "initialize":
 			var p struct{ ProtocolVersion string }
 			_ = json.Unmarshal(msg.Params, &p)
@@ -218,16 +241,9 @@ func (b *mcpBridge) serveConn(conn net.Conn) {
 				reply(msg.ID, nil, -32602, "tool unavailable for this prompt")
 				continue
 			}
-			name, ok := b.catalog.names[p.Name]
-			if !ok {
-				reply(msg.ID, nil, -32602, "unknown client tool")
-				continue
-			}
-			if len(p.Arguments) == 0 {
-				p.Arguments = json.RawMessage("{}")
-			}
-			if p.Arguments[0] != '{' {
-				reply(msg.ID, nil, -32602, "tool arguments must be an object")
+			calls, err := b.catalog.expand(p.Name, p.Arguments)
+			if err != nil {
+				reply(msg.ID, nil, -32602, err.Error())
 				continue
 			}
 			id := string(msg.ID)
@@ -241,6 +257,7 @@ func (b *mcpBridge) serveConn(conn net.Conn) {
 			}
 			pending[id] = stopCall
 			pendingMu.Unlock()
+			step := b.approvedStep(p.Name)
 			go func() {
 				defer func() {
 					pendingMu.Lock()
@@ -249,11 +266,8 @@ func (b *mcpBridge) serveConn(conn net.Conn) {
 					stopCall()
 				}()
 				call := &mcpInvocation{
-					call: toolcall.Call{
-						ID: MCPCallPrefix + mcpSecret(16), Type: "function",
-						Function: toolcall.Function{Name: name, Arguments: string(p.Arguments)},
-					},
-					answer: make(chan []map[string]any, 1),
+					calls: calls, wrapped: p.Name == b.catalog.wrapper,
+					answer: make(chan []map[string]any, 1), step: step,
 				}
 				select {
 				case b.calls <- call:
@@ -262,7 +276,12 @@ func (b *mcpBridge) serveConn(conn net.Conn) {
 				}
 				select {
 				case result := <-call.answer:
-					reply(msg.ID, map[string]any{"content": result}, 0, "")
+					if reply(msg.ID, map[string]any{"content": result}, 0, "") {
+						at := time.Now()
+						call.written.Store(&at)
+					} else {
+						b.abort()
+					}
 				case <-callCtx.Done():
 					b.abort()
 					reply(msg.ID, nil, -32800, "tool call cancelled")

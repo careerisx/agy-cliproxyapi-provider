@@ -11,6 +11,7 @@ import (
 )
 
 type chatMessage struct {
+	outputKind string
 	Phase      string          `json:"phase,omitempty"`
 	Role       string          `json:"role"`
 	Name       string          `json:"name,omitempty"`
@@ -85,6 +86,7 @@ func buildChatPromptWithAttachments(req turnRequest, convID, workdir string, att
 	// An explicit session may have received its previous tool catalog in the prompt.
 	if req.nativeTools {
 		b.WriteString(mcpInstructions)
+		b.WriteString(req.nativeContext)
 	}
 
 	// The client-tools contract goes first: agy caps the inline prompt and truncates

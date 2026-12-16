@@ -52,10 +52,14 @@ func (host HostCall) emitChunk(streamID string, payload []byte) error {
 
 // closeStream ends a plugin stream; a non-nil err is reported with its status, code and retry-after.
 func (host HostCall) closeStream(streamID string, err error) {
+	host.closeWithUsage(streamID, err, nil)
+}
+
+func (host HostCall) closeWithUsage(streamID string, err error, usage []agy.UsageMeasurement) {
 	if strings.TrimSpace(streamID) == "" {
 		return
 	}
-	req := streamCloseRequest{StreamID: streamID}
+	req := streamCloseRequest{StreamID: streamID, UsageMeasurements: usage}
 	if err != nil {
 		pe := agy.AsError(err)
 		req.Error = strings.TrimSpace(pe.Message)

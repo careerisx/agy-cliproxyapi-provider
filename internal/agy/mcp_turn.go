@@ -7,18 +7,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"reflect"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
-
-	"github.com/longafterx/cpa-agy-relay/internal/toolcall"
 )
 
 type mcpTurn struct {
 	usage      mcpTurnUsage
+	pending    atomic.Bool
 	identities map[string]toolIdentity
 	directives string
 	sessionID  atomic.Pointer[string]
@@ -37,24 +36,6 @@ type mcpTurn struct {
 func mcpScope(req Request, cfg Config, opts agyOptions) string {
 	client := sha256.Sum256([]byte(req.Headers.Get("Authorization") + "\x00" + req.Headers.Get("X-Api-Key")))
 	return fmt.Sprintf("%s\x00%s\x00%x", convScope(cfg, opts), req.AuthID, client)
-}
-
-// Only the trailing tool result can resume a suspended native call. Older native
-// IDs in completed history are normal input to a new user turn.
-func mcpContinuation(msgs []chatMessage) (chatMessage, bool, error) {
-	for i := len(msgs) - 1; i >= 0; i-- {
-		m := msgs[i]
-		if !strings.EqualFold(m.Role, "tool") {
-			break
-		}
-		if strings.HasPrefix(m.ToolCallID, MCPCallPrefix) {
-			if i != len(msgs)-1 || (i > 0 && strings.EqualFold(msgs[i-1].Role, "tool")) {
-				return m, true, NewError(CodeRequestScoped, "native MCP results must be returned one call at a time", 409)
-			}
-			return m, true, nil
-		}
-	}
-	return chatMessage{}, false, nil
 }
 
 type mcpResultPart struct {
@@ -124,7 +105,7 @@ func nativeToolContent(raw json.RawMessage) ([]map[string]any, error) {
 	return out, nil
 }
 
-func (t *mcpTurn) next(ctx context.Context, messages []chatMessage, required bool, onText func(string) error) (agyResult, error) {
+func (t *mcpTurn) next(ctx context.Context, trace *mcpTrace, messages []chatMessage, required bool, onText func(string) error) (agyResult, error) {
 	var segment strings.Builder
 	for {
 		select {
@@ -137,14 +118,23 @@ func (t *mcpTurn) next(ctx context.Context, messages []chatMessage, required boo
 				}
 			}
 		case call := <-t.bridge.calls:
-			calls, _ := json.Marshal([]toolcall.Call{call.call})
+			trace.offered = t.bridge.catalog.limit > 1
+			if call.wrapped && len(call.calls) > 1 {
+				trace.batchSize = len(call.calls)
+			}
+			trace.arrived = time.Now()
+			calls, _ := json.Marshal(call.calls)
 			text, _ := json.Marshal(segment.String())
 			assistant := chatMessage{Role: "assistant", Content: text, ToolCalls: calls}
 			if segment.Len() > 0 {
 				assistant.Phase = "commentary"
 			}
 			history := append(messages[:len(messages):len(messages)], assistant)
-			usage := t.usage.atCall(ctx)
+			usage := t.usage.atCall(ctx, call.step)
+			unknown := t.usage.unknownReasoning || t.usage.state == usagePending && usage.TotalTokens == 0
+			trace.state = t.usage.state
+			trace.denied = t.bridge.denied.Swap(0)
+			t.pending.Store(trace.state == usagePending)
 			if err := ctx.Err(); err != nil {
 				t.cancel()
 				return agyResult{}, err
@@ -155,12 +145,19 @@ func (t *mcpTurn) next(ctx context.Context, messages []chatMessage, required boo
 			}
 			return agyResult{
 				ConversationID: *t.sessionID.Load(), Response: segment.String(),
-				nativeMCP: true, identities: t.identities, toolCalls: []toolcall.Call{call.call},
-				Usage: usage, unknownReasoning: t.usage.live == nil && usage.OutputTokens > 0,
+				nativeMCP: true, identities: t.identities, toolCalls: call.calls,
+				trace: trace, Usage: usage, unknownReasoning: unknown,
 			}, nil
 		case <-t.done:
+			trace.arrived = time.Now()
 			result := t.result
 			t.usage.finish(&result)
+			trace.state = t.usage.state
+			trace.denied = t.bridge.denied.Swap(0)
+			result.trace = trace
+			if trace.state == usagePending && t.err == nil {
+				log.Printf("cpa-agy-relay: MCP final response has no confirmed new usage")
+			}
 			result.Response = segment.String()
 			result.nativeMCP = true
 			if t.err == nil && required && !result.incomplete {
@@ -177,37 +174,40 @@ func (t *mcpTurn) next(ctx context.Context, messages []chatMessage, required boo
 // routeMCP decides the transport before either path can emit output or start a turn.
 func (p *acpPlan) routeMCP(req Request) error {
 	chat := &p.chatReq
-	msg, resume, err := mcpContinuation(chat.Messages)
+	results, err := mcpContinuation(chat.Messages)
 	if err != nil {
 		return err
 	}
+	resume := len(results) > 0
 	if !resume && len(chat.Tools) == 0 && !(chat.ToolChoice == "none" && len(chat.identities) > 0) {
 		return nil
 	}
 	suppliedTools := chat.Tools != nil
-	catalog, err := makeMCPCatalog(chat.Tools)
+	catalog, err := planMCPCatalog(chat, p.cfg.MCPBatch)
 	if err != nil {
 		return err
 	}
-	if catalog.fits() {
-		p.nativeCatalog = &catalog
-		chat.nativeTools = true
-	} else {
-		// A fallback must not grant agy's local tools additional permissions.
-		p.cfg.DangerouslySkipPermissions = false
-		p.scope = mcpScope(req, p.cfg, p.opts) + chat.cacheScope()
-	}
+	p.nativeCatalog = &catalog
 	if !resume {
 		return nil
 	}
 
 	scope := mcpScope(req, p.cfg, p.opts)
-	w, err := mcpTurns.peek(msg.ToolCallID, scope)
+	id := results[0].ToolCallID
+	w, err := mcpTurns.peek(id, scope)
 	if err != nil {
 		return err
 	}
 	if p.opts.ConversationID != "" && p.opts.ConversationID != *w.turn.sessionID.Load() {
 		return NewError(CodeRequestScoped, "MCP call belongs to a different conversation", 409)
+	}
+	ordered, err := w.orderedResults(results)
+	if err != nil {
+		return err
+	}
+	last := len(chat.Messages) - len(results) - 1
+	if last >= 0 && (chat.Messages[last].Role != "assistant" || convKey("", nil, chat.Messages[:last+1]) != w.history) {
+		return NewError(CodeRequestScoped, "MCP result does not match the original assistant calls and history", 409)
 	}
 	changed := chat.cacheScope() != w.turn.directives
 	if suppliedTools && (!reflect.DeepEqual(catalog, w.turn.bridge.catalog) || !reflect.DeepEqual(chat.identities, w.turn.identities)) {
@@ -216,38 +216,19 @@ func (p *acpPlan) routeMCP(req Request) error {
 	if chat.ToolChoice == "none" && len(w.turn.bridge.catalog.tools) > 0 {
 		changed = true
 	}
-	last := lastAssistantIndex(chat.Messages)
-	if last > 0 && convKey("", nil, chat.Messages[:last+1]) != w.history {
-		changed = true
-	}
 	if !changed {
-		p.resumeNative = true
+		p.resumeNative = ordered
 		return nil
 	}
 	if last < 1 {
 		return NewError(CodeRequestScoped, "a changed MCP catalog requires the original input and assistant call", 409)
 	}
-
-	if p.usesPromptFallback() {
-		var calls []toolcall.Call
-		if last != len(chat.Messages)-2 || json.Unmarshal(chat.Messages[last].ToolCalls, &calls) != nil ||
-			!slices.ContainsFunc(calls, func(c toolcall.Call) bool {
-				return c.ID == msg.ToolCallID && c.Function.Name == w.call.call.Function.Name
-			}) {
-			return NewError(CodeRequestScoped, "prompt fallback requires the assistant call matching the native tool result", 409)
-		}
-	}
-
-	// Build the replay before consuming the pending call. Invalid media or an
-	// oversized prompt under max_prompt_action=error can then be retried.
-	if _, err := mcpResultParts(msg.Content); err != nil {
-		return err
-	}
+	// Preflight the entire replay before consuming any pending child.
 	p.opts.ConversationID = ""
 	if _, err := p.ensureFull(); err != nil {
 		return err
 	}
-	if _, err := mcpTurns.claim(msg.ToolCallID, scope); err != nil {
+	if _, err := mcpTurns.claim(id, scope); err != nil {
 		return err
 	}
 	w.turn.cancel()
@@ -259,20 +240,31 @@ func (p *acpPlan) executeNativeMCP(
 	ctx context.Context, req Request, onText func(string) error,
 ) (agyResult, error) {
 	cfg, opts, chat := p.cfg, p.opts, p.chatReq
+	trace := &mcpTrace{start: req.received, planned: time.Now()}
 	scope := mcpScope(req, cfg, opts)
-	if p.resumeNative {
-		msg := chat.Messages[len(chat.Messages)-1]
-		content, err := nativeToolContent(msg.Content)
+	if len(p.resumeNative) > 0 {
+		id := p.resumeNative[0].ToolCallID
+		w, err := mcpTurns.peek(id, scope)
 		if err != nil {
 			return agyResult{}, err
 		}
-		w, err := mcpTurns.claim(msg.ToolCallID, scope)
+		content, err := w.resultContent(p.resumeNative)
 		if err != nil {
 			return agyResult{}, err
 		}
+		if ctx.Err() != nil {
+			return agyResult{}, ctx.Err()
+		}
+		w, err = mcpTurns.claim(id, scope)
+		if err != nil {
+			return agyResult{}, err
+		}
+		trace.resumed = time.Now()
+		trace.written = &w.call.written
 		w.call.answer <- content
-		return w.turn.next(ctx, chat.Messages, chat.requiredTool, onText)
+		return w.turn.next(ctx, trace, chat.Messages, chat.requiredTool, onText)
 	}
+	trace.tier = p.nativeCatalog.tier
 	blocks, err := p.ensureFull()
 	if err != nil {
 		return agyResult{}, err
@@ -303,6 +295,9 @@ func (p *acpPlan) executeNativeMCP(
 			if v := recover(); v != nil {
 				t.err = fmt.Errorf("MCP session failed: %v", v)
 			}
+			if t.pending.Load() && (t.ctx.Err() != nil || t.err != nil) {
+				log.Printf("cpa-agy-relay: MCP turn ended with unconfirmed usage")
+			}
 			cancel()
 			releaseMediaRefs(paths)
 			mcpTurns.finish(t)
@@ -311,11 +306,10 @@ func (p *acpPlan) executeNativeMCP(
 		}()
 		t.result, t.err = t.run(cfg, opts, blocks)
 	}()
-	return t.next(ctx, chat.Messages, chat.requiredTool, onText)
+	return t.next(ctx, trace, chat.Messages, chat.requiredTool, onText)
 }
 
 func (t *mcpTurn) run(cfg Config, opts agyOptions, blocks []acpPromptBlock) (agyResult, error) {
-	cfg.DangerouslySkipPermissions = false
 	c, err := startACP(cfg, "", t.bridge)
 	if err != nil {
 		return agyResult{}, err

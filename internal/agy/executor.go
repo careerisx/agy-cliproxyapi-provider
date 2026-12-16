@@ -3,6 +3,7 @@ package agy
 import (
 	"net/http"
 	"strings"
+	"time"
 )
 
 type agyExecution struct {
@@ -13,6 +14,7 @@ type agyExecution struct {
 }
 
 func prepareExecution(req Request) (agyExecution, error) {
+	req.received = time.Now()
 	cfg, err := WithAccount(CurrentConfig(), req.AuthMetadata)
 	if err != nil {
 		return agyExecution{}, err
@@ -98,7 +100,7 @@ func Execute(req Request) (Response, error) {
 	if result.ConversationID != "" {
 		metadata["agy_conversation_id"] = result.ConversationID
 	}
-	return Response{Payload: payload, Headers: run.responseHeaders("application/json", result.ConversationID), Metadata: metadata}, nil
+	return Response{UsageMeasurements: result.measurements(time.Now()), Payload: payload, Headers: run.responseHeaders("application/json", result.ConversationID), Metadata: metadata}, nil
 }
 
 func StartStream(req Request, output StreamOutput) (StreamResponse, error) {

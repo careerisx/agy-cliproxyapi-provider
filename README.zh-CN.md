@@ -41,7 +41,7 @@ make build
 
 ![配置 AgyRelay 的抽屉，binary_path 填写 /opt/agy/bin/agy，右下角是保存按钮](docs/images/zh-agy-path.png)
 
-找不到路径时，在运行 CPA 的环境中执行 `command -v agy`。Docker 部署可运行 `docker exec <CPA容器名> sh -c 'command -v agy'`。如果没有输出，请确认 CLI 的安装位置；填入容器内可以执行的文件路径。旁边的 `workdir` 是项目工作目录，初次登录可以留空。
+找不到路径时，在运行 CPA 的环境中执行 `command -v agy`。Docker 部署可运行 `docker exec <CPA容器名> sh -c 'command -v agy'`。如果没有输出，请确认 CLI 的安装位置；填入容器内可以执行的文件路径。`workdir` 初次登录可以留空。ACP 会话使用独立临时目录。
 
 ## 3. 在账号页登录 Google
 
@@ -60,6 +60,7 @@ make build
 - [API 请求示例、图片和工具调用](docs/reference.zh-CN.md#发送请求)
 - [推理强度和全部配置项](docs/reference.zh-CN.md#推理强度)
 - [多账号管理](docs/reference.zh-CN.md#多账号管理) · [额度查询](docs/reference.zh-CN.md#用量与额度) · [会话续接](docs/reference.zh-CN.md#继续会话)
+- [工具调用的零用量和耗时指标](docs/reference.zh-CN.md#怎样判断零用量) · [启用批量调用](docs/reference.zh-CN.md#多工具交付)
 - [ACP 长提示词分段](docs/reference.zh-CN.md#acp-如何发送长提示词) · [通过 MCP 提供客户端工具](docs/reference.zh-CN.md#通过-mcp-提供客户端工具)
 
 AgyRelay 基于 CLIProxy Antigravity 独立维护，使用 MIT 许可证。[上游项目](https://github.com/adeebahmad01/cliproxy-antigravity) · [贡献指南](CONTRIBUTING.md) · [许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
