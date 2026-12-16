@@ -62,10 +62,28 @@ func StateDir(home string) string {
 	return filepath.Join(home, ".gemini", "antigravity-cli")
 }
 
+var tokenFileNames = []string{
+	"antigravity-oauth-token-unified",
+	"antigravity-oauth-token",
+}
+
+// TokenFilePath returns the path to a non-empty agy OAuth token file under home,
+// supporting both unified auth (antigravity-oauth-token-unified) and legacy
+// auth (antigravity-oauth-token), or empty if none is present.
+func TokenFilePath(home string) string {
+	dir := StateDir(home)
+	for _, name := range tokenFileNames {
+		p := filepath.Join(dir, name)
+		if info, err := os.Stat(p); err == nil && !info.IsDir() && info.Size() > 0 {
+			return p
+		}
+	}
+	return ""
+}
+
 // SignedIn reports whether agy has stored a login under home.
 func SignedIn(home string) bool {
-	info, err := os.Stat(filepath.Join(StateDir(home), "antigravity-oauth-token"))
-	return err == nil && !info.IsDir() && info.Size() > 0
+	return TokenFilePath(home) != ""
 }
 
 var authDirState struct {
