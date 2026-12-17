@@ -206,14 +206,23 @@ func runQuotaCommand(ctx context.Context, cfg Config, args ...string) ([]byte, e
 	return stdout.Bytes(), nil
 }
 
+type limitsSnapshot struct {
+	limits    *Limits
+	fetchedAt time.Time // Last successful observation, even when the latest attempt failed.
+	err       error
+}
+
+type limitsRefresh struct {
+	done   chan struct{}
+	result limitsSnapshot
+}
+
 type limitsCache struct {
 	sync.Mutex
-	limits     *Limits
-	fetchedAt  time.Time
-	binaryPath string
-	lastErr    error
-	stale      bool
-	refreshing bool
+	binaryPath  string
+	current     limitsSnapshot
+	nextRefresh time.Time
+	pending     *limitsRefresh
 }
 
 // limitsState holds one cache per account home ("" is the CLIProxyAPI process HOME).
@@ -237,8 +246,8 @@ func limitsCacheFor(cfg Config) *limitsCache {
 	limitsState.Lock()
 	defer limitsState.Unlock()
 	c := limitsState.byHome[cfg.AccountHome]
-	if c == nil {
-		c = &limitsCache{}
+	if c == nil || c.binaryPath != cfg.BinaryPath {
+		c = &limitsCache{binaryPath: cfg.BinaryPath}
 		limitsState.byHome[cfg.AccountHome] = c
 	}
 	return c
@@ -256,67 +265,113 @@ func markLimitsStale() {
 	defer limitsState.Unlock()
 	for _, c := range limitsState.byHome {
 		c.Lock()
-		c.stale = true
+		c.nextRefresh = time.Time{}
 		c.Unlock()
 	}
 }
 
-func (c *limitsCache) needsRefreshLocked(cfg Config) bool {
-	return c.stale || c.binaryPath != cfg.BinaryPath || time.Since(c.fetchedAt) >= limitsRefreshInterval(cfg)
+// A report is usable until its first enabled window resets. A successful
+// CLI exit alone does not guarantee the quota data is current or complete.
+func (l *Limits) nextReset(now time.Time) (time.Time, error) {
+	var first time.Time
+	for _, group := range l.Groups {
+		for _, b := range group.Buckets {
+			if b.Disabled {
+				continue
+			}
+			if b.RemainingFraction == nil {
+				return time.Time{}, newRetryableError("agy_quota_unavailable", "Antigravity did not report remaining quota", http.StatusBadGateway)
+			}
+			reset, ok := b.resetAt()
+			if !ok {
+				continue
+			}
+			if !reset.After(now) {
+				return time.Time{}, newRetryableError("agy_quota_unavailable", "Antigravity returned an expired quota window", http.StatusBadGateway)
+			}
+			if first.IsZero() || reset.Before(first) {
+				first = reset
+			}
+		}
+	}
+	return first, nil
 }
 
-func (c *limitsCache) store(cfg Config, limits Limits, err error) {
-	c.Lock()
-	defer c.Unlock()
-	binaryChanged := c.binaryPath != cfg.BinaryPath
-	c.refreshing = false
-	c.fetchedAt = time.Now()
-	c.binaryPath = cfg.BinaryPath
-	c.stale = false
-	c.lastErr = err
-	if err == nil {
-		c.limits = &limits
-	} else if binaryChanged {
-		c.limits = nil
-	}
-}
-
-// CurrentLimits returns the cached limits, refreshing synchronously when they are stale.
-func CurrentLimits(cfg Config, refresh bool) (*Limits, time.Time, error) {
-	c := limitsCacheFor(cfg)
-	c.Lock()
-	if !refresh && !c.needsRefreshLocked(cfg) {
-		limits, fetchedAt, lastErr := c.limits, c.fetchedAt, c.lastErr
-		c.Unlock()
-		return limits, fetchedAt, lastErr
-	}
-	c.refreshing = true
-	c.Unlock()
-
-	limits, err := fetchLimitsFunc(cfg)
-	c.store(cfg, limits, err)
-
-	c.Lock()
-	defer c.Unlock()
-	return c.limits, c.fetchedAt, c.lastErr
-}
-
-// cachedLimits never blocks on agy: it returns what is cached and refreshes in the background.
-func cachedLimits(cfg Config) *Limits {
-	c := limitsCacheFor(cfg)
-	c.Lock()
-	defer c.Unlock()
-	if c.needsRefreshLocked(cfg) && !c.refreshing {
-		c.refreshing = true
-		go func() {
-			limits, err := fetchLimitsFunc(cfg)
-			c.store(cfg, limits, err)
-		}()
-	}
-	if c.binaryPath != cfg.BinaryPath {
+// Keep valid historical windows on the accounts page. Never mutate a shared report.
+func (l *Limits) history(now time.Time) *Limits {
+	if l == nil {
 		return nil
 	}
-	return c.limits
+	out := *l
+	out.Groups = slices.Clone(l.Groups)
+	for i, group := range out.Groups {
+		buckets := slices.Clone(group.Buckets)
+		for j, b := range buckets {
+			if reset, ok := b.resetAt(); ok && !b.Disabled && !reset.After(now) {
+				buckets[j].RemainingFraction = nil
+			}
+		}
+		out.Groups[i].Buckets = buckets
+	}
+	return &out
+}
+
+func (c *limitsCache) store(cfg Config, limits Limits, err error, now time.Time) {
+	var reset time.Time
+	if err == nil {
+		reset, err = limits.nextReset(now)
+	}
+	c.Lock()
+	defer c.Unlock()
+	// Throttle passive reads after a failure without moving the success timestamp.
+	c.nextRefresh = now.Add(limitsRefreshInterval(cfg))
+	c.current.err = err
+	if err == nil {
+		c.current.limits = &limits
+		c.current.fetchedAt = now
+		if !reset.IsZero() && reset.Before(c.nextRefresh) {
+			c.nextRefresh = reset
+		}
+	}
+	if r := c.pending; r != nil {
+		r.result = c.current
+		c.pending = nil
+		close(r.done)
+	}
+}
+
+// Every caller for this account joins the same CLI invocation. Only management
+// requests wait for it. Generation keeps using the last completed snapshot.
+func (c *limitsCache) lookup(cfg Config, force bool) (limitsSnapshot, *limitsRefresh) {
+	c.Lock()
+	defer c.Unlock()
+	if c.pending == nil && (force || !time.Now().Before(c.nextRefresh)) {
+		c.pending = &limitsRefresh{done: make(chan struct{})}
+		go func() {
+			limits, err := fetchLimitsFunc(cfg)
+			c.store(cfg, limits, err, time.Now())
+		}()
+	}
+	return c.current, c.pending
+}
+
+// CurrentLimits reports the last successful observation and the latest error.
+// When a refresh fails, historical values are only suitable for a labelled display.
+func CurrentLimits(cfg Config, refresh bool) (*Limits, time.Time, error) {
+	snapshot, pending := limitsCacheFor(cfg).lookup(cfg, refresh)
+	if pending != nil {
+		<-pending.done
+		snapshot = pending.result
+	}
+	if snapshot.err != nil {
+		return snapshot.limits.history(time.Now()), snapshot.fetchedAt, snapshot.err
+	}
+	return snapshot.limits, snapshot.fetchedAt, nil
+}
+
+func cachedLimits(cfg Config) limitsSnapshot {
+	snapshot, _ := limitsCacheFor(cfg).lookup(cfg, false)
+	return snapshot
 }
 
 // checkModelLimits rejects a request up front when the model's quota group is known to be exhausted.
@@ -324,7 +379,7 @@ func checkModelLimits(cfg Config, nativeModel string) error {
 	if !cfg.LimitsTracking || !cfg.EnforceLimits {
 		return nil
 	}
-	group := cachedLimits(cfg).groupForModel(nativeModel)
+	group := cachedLimits(cfg).limits.groupForModel(nativeModel)
 	if group == nil {
 		return nil
 	}
@@ -349,13 +404,22 @@ func limitHeaders(cfg Config, nativeModel string) http.Header {
 	if !cfg.LimitsTracking {
 		return nil
 	}
-	group := cachedLimits(cfg).groupForModel(nativeModel)
+	snapshot := cachedLimits(cfg)
+	if snapshot.err != nil {
+		return nil
+	}
+	group := snapshot.limits.groupForModel(nativeModel)
 	if group == nil {
 		return nil
 	}
 	h := http.Header{}
 	h.Set("X-AGY-Limit-Group", group.Name)
+	now := time.Now()
 	for _, b := range group.Buckets {
+		reset, hasReset := b.resetAt()
+		if hasReset && !b.Disabled && !reset.After(now) {
+			continue
+		}
 		window := strings.TrimSpace(b.Window)
 		if window == "" {
 			window = b.ID
@@ -367,7 +431,7 @@ func limitHeaders(cfg Config, nativeModel string) http.Header {
 		case b.RemainingFraction != nil:
 			h.Set(prefix+"-Remaining", formatPercent(*b.RemainingFraction))
 		}
-		if reset, ok := b.resetAt(); ok {
+		if hasReset {
 			h.Set(prefix+"-Reset", reset.UTC().Format(time.RFC3339))
 		}
 	}

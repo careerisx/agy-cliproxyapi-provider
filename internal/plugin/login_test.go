@@ -160,6 +160,17 @@ func TestAccountsManagementRoutes(t *testing.T) {
 	if resp.Headers.Get("Cache-Control") != "no-store" {
 		t.Fatal("account details must not be stored by HTTP caches")
 	}
+	// A failed CPA refresh must be visible on the matching account card.
+	checked := report.Accounts[0].FetchedAt
+	t.Setenv("CPA_TEST_USAGE_ERROR", "loadCodeAssist: EOF")
+	quotaReq, _ := json.Marshal(quotaFetchRequest{Metadata: map[string]any{"home": home}})
+	if _, err := handleMethod(methodQuotaFetch, quotaReq, nil); err == nil {
+		t.Fatal("quota.fetch reused the account card's cached success")
+	}
+	accounts := accountsFromRoute(t)
+	if len(accounts) != 1 || !strings.Contains(accounts[0].Error, "EOF") || checked == "" || accounts[0].FetchedAt != checked || len(accounts[0].Groups) != 2 {
+		t.Fatalf("account card missing last successful check or refresh failure: %+v", accounts)
+	}
 
 	page := handleManagement(managementRequest{Method: "GET", Path: "/v0/resource/plugins/cpa-agy-relay/accounts"})
 	if page.StatusCode != http.StatusOK || !strings.HasPrefix(page.Headers.Get("Content-Type"), "text/html") {

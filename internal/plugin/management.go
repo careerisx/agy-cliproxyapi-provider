@@ -73,9 +73,7 @@ func handleManagement(req managementRequest) managementResponse {
 	switch path {
 	case limitsManagementPath:
 	case accountsManagementPath:
-		resp := jsonManagementResponse(http.StatusOK, listAccounts(agy.CurrentConfig(), agy.AuthDir(), refresh))
-		resp.Headers.Set("Cache-Control", "no-store")
-		return resp
+		return jsonManagementResponse(http.StatusOK, listAccounts(agy.CurrentConfig(), agy.AuthDir(), refresh))
 	default:
 		return jsonManagementResponse(http.StatusNotFound, map[string]string{"error": "unknown cpa-agy-relay management route"})
 	}
@@ -114,7 +112,7 @@ func jsonManagementResponse(status int, body any) managementResponse {
 	raw, _ := json.Marshal(body)
 	return managementResponse{
 		StatusCode: status,
-		Headers:    http.Header{"Content-Type": []string{"application/json"}},
+		Headers:    http.Header{"Content-Type": []string{"application/json"}, "Cache-Control": []string{"no-store"}},
 		Body:       raw,
 	}
 }
@@ -152,13 +150,21 @@ type quotaResetResponse struct {
 	Message string `json:"message,omitempty"`
 }
 
-func quotaFetchFromLimits(limits *agy.Limits) quotaFetchResponse {
+// CPA requires a numeric fraction, so historical windows with an unknown
+// balance cannot be represented in a successful response.
+func quotaFetchFromLimits(limits *agy.Limits) *quotaFetchResponse {
+	if limits == nil || len(limits.Groups) == 0 {
+		return nil
+	}
 	var out quotaFetchResponse
 	for _, g := range limits.Groups {
 		group := quotaGroup{DisplayName: g.Name}
 		for _, b := range g.Buckets {
 			remaining := 1.0
-			if b.RemainingFraction != nil && !b.Disabled {
+			if !b.Disabled {
+				if b.RemainingFraction == nil {
+					return nil
+				}
 				remaining = *b.RemainingFraction
 			}
 			group.Buckets = append(group.Buckets, quotaBucket{
@@ -170,7 +176,7 @@ func quotaFetchFromLimits(limits *agy.Limits) quotaFetchResponse {
 		}
 		out.Groups = append(out.Groups, group)
 	}
-	return out
+	return &out
 }
 
 func firstNonBlank(value, fallback string) string {

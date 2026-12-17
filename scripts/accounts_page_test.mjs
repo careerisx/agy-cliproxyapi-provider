@@ -48,8 +48,10 @@ function pageElements() {
       },
       removeAttribute(attr) { if (attr === 'href') this.href = ''; },
       setAttribute() {},
-      replaceChildren() {},
-      append() {},
+      style: {},
+      children: [],
+      replaceChildren(...nodes) { this.children = nodes; },
+      append(...nodes) { this.children.push(...nodes); },
       focus() {},
       select() {},
       close() {},
@@ -94,6 +96,75 @@ for (const version of [1, 2]) {
 
 test('does not send a remembered key for a different origin', async () => {
   assert.deepEqual(await accountsPageRequests(rememberedLogin(2, 'http://127.0.0.1:8317')), []);
+});
+
+test('quota cards label history, expire open windows and recover on manual refresh', async () => {
+  const { getElementById, makeEl } = pageElements();
+  const window = { addEventListener() {} };
+  window.parent = window;
+  const requests = [];
+  const checked = '2026-12-17T05:00:00Z';
+  let now = Date.parse(checked) + 1000;
+  const fiveHour = { window: '5h', remaining_fraction: 0.02, reset_time: '2026-12-17T10:00:00Z' };
+  const weekly = { window: 'weekly', remaining_fraction: 0.64, reset_time: '2026-12-21T05:00:00Z' };
+  const account = { email: 'test@example.com', signed_in: true, fetched_at: checked,
+    groups: [{ name: 'Gemini Models', buckets: [fiveHour, weekly] }], error: 'EOF test@example.com' };
+  let onExpiry;
+  let failRequest = false;
+  runInNewContext(script, {
+    window, TextEncoder, TextDecoder, atob, URL,
+    document: { documentElement: {}, querySelectorAll: () => [], getElementById, createElement: () => makeEl() },
+    location: { host, origin }, navigator: { language: 'zh-CN', userAgent },
+    localStorage: { getItem: key => key === 'cli-proxy-auth' ? rememberedLogin(2, origin) : null },
+    Date: class extends Date { static now() { return now; } },
+    setTimeout(fn, delay) { onExpiry = { fn, delay }; return 1; },
+    clearTimeout() { onExpiry = null; },
+    fetch: async path => {
+      requests.push(path);
+      if (failRequest) throw new Error('offline');
+      return { ok: true, json: async () => ({ accounts: [structuredClone(account)], tracking: true }) };
+    },
+  });
+  await new Promise(setImmediate);
+  function textOf(node) {
+    return typeof node === 'string' ? node : node.children.map(textOf).join(' ');
+  }
+  const card = () => getElementById('accounts').children[0];
+  const refresh = async () => {
+    await getElementById('refreshBtn').dispatch('click');
+    await new Promise(setImmediate);
+    assert.equal(requests.at(-1), '/v0/management/agy-relay/accounts?refresh=1');
+  };
+  const lastSuccess = new Date(checked).toLocaleString('zh-CN');
+  assert.match(textOf(card()), /额度刷新失败.*上次成功查询/);
+  assert.ok(textOf(card()).includes(lastSuccess));
+  assert.match(textOf(card()), /2%.*64%/);
+  assert.equal(onExpiry.delay, Date.parse(fiveHour.reset_time) - now);
+  now += onExpiry.delay;
+  onExpiry.fn();
+  assert.match(textOf(card()), /5 小时.*已过期，额度未知.*64%/);
+  assert.doesNotMatch(textOf(card()), /2%/);
+  assert.equal(requests.length, 1);
+  const toggle = getElementById('privacyToggle');
+  toggle.checked = true;
+  await toggle.dispatch('change');
+  assert.doesNotMatch(textOf(card()), /@|EOF/);
+  assert.match(textOf(card()), /额度刷新失败/);
+
+  account.groups = [];
+  delete account.fetched_at;
+  await refresh();
+  assert.match(textOf(card()), /额度刷新失败/);
+  assert.doesNotMatch(textOf(card()), /上次成功查询|%/);
+  account.groups = [{ name: 'Gemini Models', buckets: [{ window: '5h', remaining_fraction: 1 }, weekly] }];
+  account.fetched_at = new Date(now).toISOString();
+  delete account.error;
+  await refresh();
+  assert.match(textOf(card()), /100%.*64%/);
+  assert.doesNotMatch(textOf(card()), /失败|已过期|上次成功查询/);
+  failRequest = true;
+  await refresh();
+  assert.match(textOf(card()), /额度刷新失败.*上次成功查询/);
 });
 
 test('shows and copies the raw sign-in URL and clears it on cancel', async () => {

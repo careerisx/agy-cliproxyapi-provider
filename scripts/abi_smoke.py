@@ -74,6 +74,9 @@ if sys.argv[1:] == ["--version"]:
 
 if sys.argv[1] != "acp":
     assert sys.argv[1:] == ["usage", "--json"]
+    if (pathlib.Path(__file__).parent / "fail-usage").exists():
+        print("loadCodeAssist: EOF", file=sys.stderr)
+        sys.exit(1)
     bucket = dict(id="mock-weekly", name="Weekly Limit Remaining", window="weekly",
                   remaining_fraction=0.5, reset_time="2099-01-01T00:00:00Z")
     group = dict(name="Mock Models", description="Models within this group: Mock Model", buckets=[bucket])
@@ -383,9 +386,19 @@ def main() -> int:
         if report["groups"][0]["buckets"][0]["remaining_fraction"] != 0.5:
             raise RuntimeError(f"unexpected limits report: {report}")
 
-        rc, quota = call("quota.fetch", {"auth_index": "", "auth_id": "", "provider": "agy-relay"})
+        quota_request = {"auth_index": "", "auth_id": "", "provider": "agy-relay"}
+        rc, quota = call("quota.fetch", quota_request)
         if rc != 0 or not quota.get("ok") or quota["result"]["groups"][0]["displayName"] != "Mock Models":
             raise RuntimeError(f"quota.fetch failed: {quota}")
+        failure = root / "fail-usage"
+        failure.touch()
+        rc, quota = call("quota.fetch", quota_request)
+        if rc == 0 or quota.get("ok") or not quota.get("error") or "result" in quota:
+            raise RuntimeError(f"quota.fetch hid a failed refresh: {quota}")
+        failure.unlink()
+        rc, quota = call("quota.fetch", quota_request)
+        if rc != 0 or not quota.get("ok") or not quota["result"]["groups"]:
+            raise RuntimeError(f"quota.fetch did not recover on retry: {quota}")
 
         api.shutdown()
     print(f"ABI smoke test passed: {result['metadata']['Name']} ({', '.join(model_ids)})")

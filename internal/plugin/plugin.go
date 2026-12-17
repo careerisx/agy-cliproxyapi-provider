@@ -354,14 +354,17 @@ func handleMethod(method string, request []byte, host HostCall) ([]byte, error) 
 		if !cfg.LimitsTracking {
 			return nil, agy.NewError("limits_tracking_disabled", "limits tracking is disabled in the cpa-agy-relay configuration", http.StatusServiceUnavailable)
 		}
-		limits, _, err := agy.CurrentLimits(cfg, false)
-		if limits == nil {
-			if err == nil {
-				err = fmt.Errorf("Antigravity usage limits are unavailable")
-			}
+		// CPA sends the same RPC for a manual refresh and a page load, and its
+		// quota cards have no way to label historical values as stale.
+		limits, _, err := agy.CurrentLimits(cfg, true)
+		if err != nil {
 			return nil, err
 		}
-		return okEnvelope(quotaFetchFromLimits(limits))
+		quota := quotaFetchFromLimits(limits)
+		if quota == nil {
+			return nil, agy.NewError("agy_quota_unavailable", "Antigravity usage limits are unavailable", http.StatusBadGateway)
+		}
+		return okEnvelope(quota)
 
 	case methodAuthIdentifier:
 		return okEnvelope(identifierResponse{Identifier: agy.ProviderID})
@@ -459,7 +462,7 @@ func pluginConfigFields() []configField {
 		},
 		{
 			Name: "limits_refresh_interval", Type: "string", Default: defaults.LimitsRefreshInterval,
-			Description: "How long usage limits stay cached. The minimum is 10s.",
+			Description: "Cache interval for background quota checks and passive reads (minimum 10s). Explicit refreshes and quota.fetch bypass it.",
 		},
 		{
 			Name: "enforce_limits", Type: "boolean", Default: defaults.EnforceLimits,

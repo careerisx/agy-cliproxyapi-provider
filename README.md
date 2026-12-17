@@ -200,7 +200,7 @@ Reasoning effort can be configured via:
 | `sandbox` | `false` | Adds Antigravity's `--sandbox` flag. |
 | `reasoning_effort` | empty | Default reasoning effort for ACP model selection (`low`, `medium`, `high`, `xhigh`, `max`). |
 | `limits_tracking` | `true` | Track account quota through the CLI (agy 1.1.11 or later). A lookup consumes no model tokens. |
-| `limits_refresh_interval` | `1m` | How long cached limits stay fresh (minimum `10s`). Limits are also refreshed after any quota error. |
+| `limits_refresh_interval` | `1m` | Cache and retry interval for passive quota checks (minimum `10s`). A window reset or a quota error during generation triggers an earlier check on the next read. |
 | `enforce_limits` | `false` | Reject requests with HTTP 429 (`agy_quota_exhausted`, retryable) when the model's quota group is known to be exhausted, without starting `agy`. Off by default because paid plans may continue on AI credits after a limit is reached. |
 | `max_prompt_bytes` | `150000` | Byte threshold for the `error` action. Zero disables segmentation. Tool definitions in context must still fit in one block when segmentation is disabled. |
 | `max_prompt_action` | `split` | `split` accepts long prompts. `error` rejects prompts above the byte threshold with HTTP 413. Both segment accepted text over 112 KiB when the threshold is nonzero. |
@@ -239,10 +239,14 @@ Antigravity groups models (for example *Gemini Models* and *Claude and GPT model
   }
   ```
 
-- **Response headers** on every completion, for the requested model's group: `X-AGY-Limit-Group`, `X-AGY-Limit-Weekly-Remaining`, `X-AGY-Limit-Weekly-Reset`, `X-AGY-Limit-5h-Remaining`, `X-AGY-Limit-5h-Reset`. CLIProxyAPI forwards them to clients only when `requests.passthrough-headers: true` is set (`passthrough-headers: true` in legacy config files).
+- **Response headers** for the requested model's group when quota data is available include `X-AGY-Limit-Group`, `X-AGY-Limit-Weekly-Remaining`, `X-AGY-Limit-Weekly-Reset`, `X-AGY-Limit-5h-Remaining`, and `X-AGY-Limit-5h-Reset`. CLIProxyAPI forwards them to clients only when `requests.passthrough-headers: true` is set (`passthrough-headers: true` in legacy config files).
 - **CLIProxyAPI quota API** — the plugin implements the `quota_provider` capability (`quota.fetch`), so the host's `/v0/management/quota/*` and `/v0/management/plugins/cpa-agy-relay/quota` endpoints work for any auth record whose provider is `agy-relay` (they require an `auth_index`).
 
-Quota errors from `agy` are returned as HTTP 429 with `retryable` set from Antigravity's own error report, so CLIProxyAPI can cool down and retry correctly. When `enforce_limits` rejects a request, the error also carries `retry_after_seconds` until the bucket resets, which CLIProxyAPI turns into a `Retry-After` header.
+Each `quota.fetch` requests a fresh report, including on page load. If the check fails, the CPA quota page shows an error. The AgyRelay accounts page labels any previous values with the last successful check time. In the plugin's management API, check `error` even on HTTP 200. On failure, `fetched_at` stays at the last success and expired windows have `remaining_fraction: null`. With no history, the limits endpoint returns HTTP 502.
+
+Concurrent checks for the same account share one CLI invocation. Chat requests refresh in the background and omit quota headers after a failed check. With `enforce_limits` enabled, a known exhausted window still applies until it resets.
+
+Quota errors from `agy` during generation are returned as HTTP 429 with `retryable` set from Antigravity's own error report, so CLIProxyAPI can cool down and retry correctly. When `enforce_limits` rejects a request, the error also carries `retry_after_seconds` until the bucket resets, which CLIProxyAPI turns into a `Retry-After` header.
 
 Malformed client payloads return `request_scoped` (HTTP 400) without a credential cooldown. AgyRelay returns `model_not_found` (HTTP 404) only when a new ACP session lists other models, omits the requested model and its effort variants, and `agy` explicitly rejects the selection.
 

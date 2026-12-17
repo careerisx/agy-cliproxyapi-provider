@@ -159,7 +159,7 @@ plugins:
 | `dangerously_skip_permissions` | `false` | 兼容旧配置。转发的 ACP 请求始终关闭自动授权。 |
 | `sandbox` | `false` | 对支持该参数的 CLI 传入 `--sandbox`。 |
 | `limits_tracking` | `true` | 通过官方 CLI 查询账号额度，支持 agy 1.1.11 及以上版本，查询不消耗模型 token。 |
-| `limits_refresh_interval` | `1m` | 额度缓存有效期，最短 `10s`。出现额度错误后也会刷新。 |
+| `limits_refresh_interval` | `1m` | 普通读取的缓存与失败重试间隔，最短 `10s`。额度窗口到期或模型请求触发额度错误后，下次读取会提前刷新。 |
 | `enforce_limits` | `false` | 已知模型所在分组额度耗尽时，直接返回可重试的 HTTP 429（`agy_quota_exhausted`），省去启动 `agy` 的开销。部分付费方案可在额度用完后继续使用 AI 点数，因此默认关闭。 |
 | `max_prompt_bytes` | `150000` | 提示词超过该字节数时按 `max_prompt_action` 处理。设为 `0` 会关闭分段，放入上下文的工具说明仍需完整容纳在一段中。 |
 | `max_prompt_action` | `split` | `split` 接受长提示词，`error` 对超过字节上限的请求返回 HTTP 413。上限非零时，两者都会对超过 112 KiB 的已接受文本分段。 |
@@ -197,7 +197,13 @@ Antigravity 按模型分组跟踪额度，例如 *Gemini Models* 和 *Claude and
 }
 ```
 
-`agy` 返回额度错误时，插件将其转换为 HTTP 429，并保留 Antigravity 报告的 `retryable`，供 CPA 判断是否冷却账号或重试。`enforce_limits` 拒绝请求时还会提供 `retry_after_seconds`，CPA 可将其转换为 `Retry-After` 响应头。
+CPA 额度页加载和手动刷新都会调用 `quota.fetch`。插件每次都主动查询，失败时向 CPA 返回错误。AgyRelay 账号页会标明刷新失败和上次成功查询时间，只显示尚未过期的历史额度。已过期的窗口显示“已过期，额度未知”。
+
+读取插件的 `/limits` 和 `/accounts` 接口时，即使 HTTP 状态为 200，也要检查报告或各账号的 `error` 字段。查询失败时，`fetched_at` 保留上次成功时间，已过期窗口的 `remaining_fraction` 为 `null`。没有历史数据时，`/limits` 返回 HTTP 502。
+
+同一账号的并发查询共用一次 CLI 调用。聊天请求在后台刷新额度，查询失败后暂停发送额度响应头。开启 `enforce_limits` 时，已知耗尽且尚未重置的窗口仍会限制请求。
+
+模型请求遇到 `agy` 额度错误时，插件将其转换为 HTTP 429，并保留 Antigravity 报告的 `retryable`，供 CPA 判断是否冷却账号或重试。`enforce_limits` 拒绝请求时还会提供 `retry_after_seconds`，CPA 可将其转换为 `Retry-After` 响应头。
 
 无效请求体使用 `request_scoped`（HTTP 400），不会让账号进入冷却。只有当新建的 ACP 会话返回了非空模型列表、其中没有目标模型及其推理强度变体，且 `agy` 明确拒绝选用该模型时，插件才返回 `model_not_found`（HTTP 404）。
 

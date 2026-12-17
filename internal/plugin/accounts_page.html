@@ -50,13 +50,14 @@
   .group { font-size: 13px; }
   .group .name { font-weight: 600; margin-bottom: 4px; }
   .bucket { display: grid; grid-template-columns: 56px 1fr 52px; gap: 8px; align-items: center; color: var(--muted); }
+  .bucket .unknown { grid-column: 2 / -1; color: var(--warn); }
   .bar { height: 6px; background: var(--bar); border-radius: 3px; overflow: hidden; }
   .bar > span { display: block; height: 100%; background: var(--ok); }
   .bar > span.low { background: var(--warn); } .bar > span.empty { background: var(--danger); }
   .msg { padding: 8px 12px; border-radius: 6px; margin-bottom: 12px; border: 1px solid var(--border); }
   .msg.error { color: var(--danger); border-color: var(--danger); }
   .msg.ok { color: var(--ok); border-color: var(--ok); }
-  .err { color: var(--danger); font-size: 12px; margin-top: 8px; }
+  .err { color: var(--danger); font-size: 13px; margin-top: 8px; overflow-wrap: anywhere; }
   .hidden { display: none !important; }
   .empty-state { color: var(--muted); padding: 24px; text-align: center; border: 1px dashed var(--border); border-radius: 8px; }
   details { margin: 20px 0 0; color: var(--muted); }
@@ -147,7 +148,10 @@
     'Gemini Models': 'Gemini 模型', 'Claude and GPT models': 'Claude 和 GPT 模型',
     'weekly': '每周', '5h': '5 小时', 'off': '不限', 'Not limited': '无额度限制',
     'Resets {time}': '重置时间：{time}', 'Limits checked {time}': '额度查询时间：{time}',
-    'Could not refresh limits. Showing previous values.': '额度刷新失败，当前显示上次查询的结果。',
+    'Could not refresh limits.': '额度刷新失败。',
+    'Showing historical values. Last successful check {time}.': '以下为历史额度，上次成功查询时间为 {time}。',
+    'Window expired. Remaining quota unknown.': '已过期，额度未知',
+    'Remaining quota unknown.': '额度未知',
     'Account details unavailable.': '无法获取账号详情。', '[hidden]': '[已隐藏]',
     'Google sign-in URL': 'Google 登录链接', 'Authorization code or callback URL': '授权码或回调地址',
     'Starting agy sign-in…': '正在启动 agy 登录…', 'Waiting for you to sign in.': '等待你完成登录。',
@@ -206,6 +210,9 @@
   let login = null;
   let copyTimer = null;
   let report = null;
+  let loadFailed = false;
+  let expiryTimer = null;
+  let nextExpiry = Infinity;
   let message = null;
   let pendingRemoval = null;
   let loading = false;
@@ -327,16 +334,23 @@
   }
 
   function bucketRow(b) {
-    const disabled = b.disabled;
-    const frac = disabled ? 1 : (typeof b.remaining_fraction === 'number' ? b.remaining_fraction : null);
-    const pct = frac === null ? '?' : Math.round(frac * 100) + '%';
+    const label = el('span', {}, quotaLabel(b.window || b.id));
+    const resetAt = Date.parse(b.reset_time);
+    const reset = Number.isFinite(resetAt) ? t('Resets {time}', { time: new Date(resetAt).toLocaleString(locale) }) : '';
+    if (!b.disabled) {
+      const expired = resetAt <= Date.now();
+      if (expired || typeof b.remaining_fraction !== 'number') {
+        return el('div', { class: 'bucket', title: reset }, label,
+          el('span', { class: 'unknown' }, t(expired ? 'Window expired. Remaining quota unknown.' : 'Remaining quota unknown.')));
+      }
+      if (resetAt < nextExpiry) nextExpiry = resetAt;
+    }
+    const frac = b.disabled ? 1 : b.remaining_fraction;
     const fill = el('span');
-    fill.style.width = (frac === null ? 0 : Math.max(0, Math.min(1, frac)) * 100) + '%';
-    if (frac !== null && frac <= 0) fill.className = 'empty'; else if (frac !== null && frac < 0.2) fill.className = 'low';
-    const reset = b.reset_time ? t('Resets {time}', { time: new Date(b.reset_time).toLocaleString(locale) }) : '';
-    const row = el('div', { class: 'bucket', title: disabled ? t('Not limited') : reset },
-      el('span', {}, quotaLabel(b.window || b.id)), el('div', { class: 'bar' }, fill), el('span', {}, disabled ? t('off') : pct));
-    return row;
+    fill.style.width = Math.max(0, Math.min(1, frac)) * 100 + '%';
+    if (frac <= 0) fill.className = 'empty'; else if (frac < 0.2) fill.className = 'low';
+    return el('div', { class: 'bucket', title: b.disabled ? t('Not limited') : reset },
+      label, el('div', { class: 'bar' }, fill), el('span', {}, b.disabled ? t('off') : Math.round(frac * 100) + '%'));
   }
 
   function quotaLabel(value) {
@@ -361,20 +375,25 @@
     for (const g of acc.groups || []) {
       groups.append(el('div', { class: 'group' }, el('div', { class: 'name' }, quotaLabel(g.name)), ...(g.buckets || []).map(bucketRow)));
     }
+    const failed = acc.error || (loadFailed && groups.children.length);
+    const time = acc.fetched_at && new Date(acc.fetched_at).toLocaleString(locale);
     return el('div', { class: 'account' },
       el('header', {},
         el('div', {},
           el('div', { class: 'who' }, el('span', {}, who), status),
           hideEmail ? null : el('div', { class: 'meta' }, t('Home: {path}', { path: acc.home || t('CLIProxyAPI user home') }), ' · ', acc.file)),
         el('div', { class: 'row' }, toggle, remove)),
+      failed ? el('div', { class: 'err', role: 'status' },
+        t(acc.signed_in ? 'Could not refresh limits.' : 'Account details unavailable.'),
+        time ? ' ' + t('Showing historical values. Last successful check {time}.', { time }) : null,
+        !hideEmail && acc.error ? el('div', { class: 'meta' }, acc.error) : null) : null,
       groups.children.length ? groups : null,
-      acc.fetched_at && !acc.error ? el('div', { class: 'meta' }, t('Limits checked {time}', { time: new Date(acc.fetched_at).toLocaleString(locale) })) : null,
-      acc.error ? el('div', { class: 'err' },
-        t(groups.children.length ? 'Could not refresh limits. Showing previous values.' : 'Account details unavailable.'), ' ',
-        hideEmail ? '' : acc.error) : null);
+      time && !failed ? el('div', { class: 'meta' }, t('Limits checked {time}', { time })) : null);
   }
 
   function render() {
+    if (expiryTimer !== null) clearTimeout(expiryTimer);
+    nextExpiry = Infinity;
     const list = $('accounts');
     $('accessNote').classList.toggle('hidden', !disconnected);
     $('addBtn').disabled = disconnected || !report || loading || mutating || Boolean(login);
@@ -399,6 +418,10 @@
     list.replaceChildren(...(accounts.length
       ? accounts.map(accountCard)
       : [el('div', { class: 'empty-state' }, t('No Antigravity accounts yet. Click “Add account” to sign one in.'))]));
+    // Expire values on an open page without polling the CLI.
+    if (Number.isFinite(nextExpiry)) {
+      expiryTimer = setTimeout(render, Math.min(nextExpiry - Date.now(), 2147483647));
+    }
   }
 
   async function load(refresh) {
@@ -408,8 +431,10 @@
     try {
       const nextReport = await request('list', { refresh });
       if (!Array.isArray(nextReport?.accounts)) throw new Error('Unexpected response from CLIProxyAPI.');
+      loadFailed = false;
       if (!disconnected) report = nextReport;
     } catch (error) {
+      loadFailed = true;
       reportError('Could not load accounts.', error);
     } finally {
       loading = false;

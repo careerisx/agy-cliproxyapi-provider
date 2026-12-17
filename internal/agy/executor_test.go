@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestExecutorQuotaAppliesToGenerationOnly(t *testing.T) {
@@ -22,7 +23,7 @@ func TestExecutorQuotaAppliesToGenerationOnly(t *testing.T) {
 	cfg.EnforceLimits = true
 	cfg.MaxPromptBytes = 1024
 	SetConfig(cfg)
-	limitsCacheFor(cfg).store(cfg, limits, nil)
+	limitsCacheFor(cfg).store(cfg, limits, nil, time.Now())
 
 	for _, stream := range []bool{false, true} {
 		method := "execute"
