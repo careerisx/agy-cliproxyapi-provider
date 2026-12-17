@@ -15,7 +15,7 @@ func TestPromptGuard(t *testing.T) {
 	cfg, _, _, log := setupFakeACP(t)
 	cfg.ACPToolTransport = "prompt"
 	cfg.DangerouslySkipPermissions = true
-	c, err := acquireACP(cfg)
+	c, err := acquireACP(context.Background(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

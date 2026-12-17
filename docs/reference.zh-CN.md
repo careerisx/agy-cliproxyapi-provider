@@ -199,7 +199,9 @@ Antigravity 按模型分组跟踪额度，例如 *Gemini Models* 和 *Claude and
 
 `agy` 返回额度错误时，插件将其转换为 HTTP 429，并保留 Antigravity 报告的 `retryable`，供 CPA 判断是否冷却账号或重试。`enforce_limits` 拒绝请求时还会提供 `retry_after_seconds`，CPA 可将其转换为 `Retry-After` 响应头。
 
-无效请求体使用 `request_scoped`（HTTP 400），不会让账号进入冷却。`agy` 无法识别的模型使用 `model_not_found`（HTTP 404）。流式错误通过 `host.stream.close` 的 `error_detail` 传回，保留原 HTTP 状态。
+无效请求体使用 `request_scoped`（HTTP 400），不会让账号进入冷却。只有当新建的 ACP 会话返回了非空模型列表、其中没有目标模型及其推理强度变体，且 `agy` 明确拒绝选用该模型时，插件才返回 `model_not_found`（HTTP 404）。
+
+如果模型列表为空、加载失败，或列表中有该模型但选模时提示不存在，插件会在发送任何提示词、分段内容或工具结果前重建一次新会话。再次失败时返回 `agy_model_discovery_failed`（HTTP 503），并通过 `retry_after_seconds: 5` 建议 CPA 在 5 秒后重试。显式指定会话 ID 时，插件不会为此另开对话。流式请求在选模完成后才启动保活，让 CPA 能在首个 SSE 事件前从 `host.stream.close` 的 `error_detail` 读取状态码和重试时间。
 
 ## 多账号管理
 

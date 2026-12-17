@@ -244,7 +244,9 @@ Antigravity groups models (for example *Gemini Models* and *Claude and GPT model
 
 Quota errors from `agy` are returned as HTTP 429 with `retryable` set from Antigravity's own error report, so CLIProxyAPI can cool down and retry correctly. When `enforce_limits` rejects a request, the error also carries `retry_after_seconds` until the bucket resets, which CLIProxyAPI turns into a `Retry-After` header.
 
-Errors use the codes CLIProxyAPI's routing pipeline understands: malformed client payloads are `request_scoped` (HTTP 400, no credential cooldown), and models `agy` does not recognise are `model_not_found` (HTTP 404). Streaming failures are reported through `host.stream.close` with a structured `error_detail`, so they keep their HTTP status instead of collapsing into a generic 500.
+Malformed client payloads return `request_scoped` (HTTP 400) without a credential cooldown. AgyRelay returns `model_not_found` (HTTP 404) only when a new ACP session lists other models, omits the requested model and its effort variants, and `agy` explicitly rejects the selection.
+
+If the catalog is empty, fails to load or contradicts the selection error, the plugin retries setup once for a new session before sending any prompt or tool result. If discovery still fails, it returns `agy_model_discovery_failed` (HTTP 503) with `retry_after_seconds: 5`. This retry never starts a new conversation for an explicit session ID. Stream keepalives begin after model selection so CPA can read the status and retry hint from `host.stream.close` before the first SSE event.
 
 ### Multiple accounts
 

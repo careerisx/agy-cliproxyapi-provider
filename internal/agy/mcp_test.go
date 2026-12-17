@@ -88,6 +88,19 @@ func fakeMCPAgent() error {
 			return err
 		}
 		var result any = struct{}{}
+		empty := false
+		if trace := os.Getenv("CPA_TEST_MCP_DISCOVERY_TRACE"); trace != "" {
+			_, err := os.Stat(trace)
+			empty = os.IsNotExist(err) || os.Getenv("CPA_TEST_MCP_ALWAYS_EMPTY") == "1"
+			if req.Method == "session/new" || req.Method == "session/prompt" {
+				file, err := os.OpenFile(trace, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+				if err != nil {
+					return err
+				}
+				fmt.Fprintln(file, req.Method, sid)
+				file.Close()
+			}
+		}
 		switch req.Method {
 		case "initialize":
 			result = map[string]any{"protocolVersion": 1, "agentInfo": map[string]string{"version": "1.5.20"},
@@ -100,7 +113,11 @@ func fakeMCPAgent() error {
 			if err != nil || !strings.Contains(string(list.Result), "private_schema_marker") {
 				return fmt.Errorf("MCP catalog %s: %v", list.Result, err)
 			}
-			result = map[string]any{"sessionId": sid}
+			session := map[string]any{"sessionId": sid}
+			if !empty {
+				session["models"] = json.RawMessage(`{"availableModels":[{"modelId":"test"}]}`)
+			}
+			result = session
 		case "session/prompt":
 			if strings.Contains(string(req.Params), "private_schema_marker") || strings.Contains(string(req.Params), "CLIENT-SIDE TOOL CALLING") {
 				return fmt.Errorf("schema leaked into session/prompt")

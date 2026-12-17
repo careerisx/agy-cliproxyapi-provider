@@ -244,7 +244,7 @@ func ExerciseBatchRoundTrip(t *testing.T, check func([]byte, bool)) {
 	}
 	errs := make(chan error, 2)
 	for _, p := range plans {
-		go func() { _, err := p.executeNativeMCP(ctx, req, nil); errs <- err }()
+		go func() { _, err := p.executeNativeMCP(ctx, req, nil, nil); errs <- err }()
 	}
 	select {
 	case parts := <-inv.answer:

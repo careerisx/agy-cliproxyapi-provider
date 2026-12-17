@@ -96,7 +96,7 @@ func mustRawText(t *testing.T, s string) json.RawMessage {
 
 func TestACPSeedInterruptAndVersionGate(t *testing.T) {
 	cfg, _, _, promptLog := setupFakeACP(t)
-	c, err := acquireACP(cfg)
+	c, err := acquireACP(context.Background(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestACPSeedWaitsForWriteAndLimitsCancelRetries(t *testing.T) {
 
 func TestACPSeedKeepsAttachmentsOnFinalPrompt(t *testing.T) {
 	cfg, _, _, promptLog := setupFakeACP(t)
-	c, err := acquireACP(cfg)
+	c, err := acquireACP(context.Background(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

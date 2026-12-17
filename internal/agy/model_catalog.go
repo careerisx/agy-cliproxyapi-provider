@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -396,16 +395,18 @@ func discoverModelsACP(cfg Config) ([]Model, map[string]string, error) {
 	}
 	defer endACPWork()
 
+	ctx, cancel := context.WithTimeout(context.Background(), acpDiscoverTimeout)
+	defer cancel()
 	c := livePooledACP(cfg)
 	switch {
 	case c != nil:
 	case cfg.ACPToolTransport != "mcp" && (cfg.AccountHome != "" || processHomeServesRequests()):
 		var err error
-		if c, err = acquireACP(cfg); err != nil {
+		if c, err = acquireACP(ctx, cfg); err != nil {
 			return nil, nil, err
 		}
 	default:
-		temp, err := startACP(cfg, "discovery", nil)
+		temp, err := startACP(ctx, cfg, "discovery", nil)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -417,8 +418,6 @@ func discoverModelsACP(cfg Config) ([]Model, map[string]string, error) {
 	}
 	c.busy.Add(1)
 	defer c.busy.Add(-1)
-	ctx, cancel := context.WithTimeout(context.Background(), acpDiscoverTimeout)
-	defer cancel()
 	cwd := resolveSessionWorkdir(cfg.Workdir)
 	set, err := c.listModels(ctx, cwd)
 	if err != nil {
@@ -661,8 +660,7 @@ func ModelsForAccount(metadata map[string]any) ([]Model, error) {
 	}
 	models, _, ok := loadCatalog(cfg)
 	if !ok {
-		return nil, newRetryableError("agy_model_discovery_failed",
-			"agy listed no models for "+nonEmpty(cfg.AccountHome, "the process home"), http.StatusServiceUnavailable)
+		return nil, modelDiscoveryError()
 	}
 	ReconcileAccounts()
 	return cloneModels(models), nil

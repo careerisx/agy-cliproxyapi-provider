@@ -209,7 +209,7 @@ func executeNonStreamACP(req Request, cfg Config, opts agyOptions) (agyResult, e
 
 	var result agyResult
 	if plan.nativeCatalog != nil {
-		result, err = plan.executeNativeMCP(context.Background(), req, nil)
+		result, err = plan.executeNativeMCP(context.Background(), req, nil, nil)
 		if err == nil {
 			err = plan.chatReq.validateAnswer(result)
 		}
@@ -246,8 +246,7 @@ func executeStreamACP(req Request, cfg Config, opts agyOptions) {
 		onText = out.text
 	}
 	if plan.nativeCatalog != nil {
-		start()
-		result, err = plan.executeNativeMCP(ctx, req, onText)
+		result, err = plan.executeNativeMCP(ctx, req, onText, start)
 		if err == nil {
 			err = plan.chatReq.validateAnswer(result)
 		}

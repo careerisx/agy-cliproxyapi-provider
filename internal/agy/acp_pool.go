@@ -87,7 +87,7 @@ func acpPoolKey(cfg Config) string {
 }
 
 // acquireACP returns the live resident client for cfg's account, starting one when needed.
-func acquireACP(cfg Config) (*acpClient, error) {
+func acquireACP(ctx context.Context, cfg Config) (*acpClient, error) {
 	key := acpPoolKey(cfg)
 	acpPool.Lock()
 	if acpPool.retired {
@@ -100,15 +100,19 @@ func acquireACP(cfg Config) (*acpClient, error) {
 	}
 	if pending := acpPool.starting[key]; pending != nil {
 		acpPool.Unlock()
-		<-pending.done
-		return pending.client, pending.err
+		select {
+		case <-pending.done:
+			return pending.client, pending.err
+		case <-ctx.Done():
+			return nil, classifyAgyError(ctx.Err(), "")
+		}
 	}
 	gen := acpPool.generation
 	pending := &acpStart{home: cfg.AccountHome, done: make(chan struct{})}
 	acpPool.starting[key] = pending
 	acpPool.Unlock()
 
-	client, err := startACP(cfg, key, nil)
+	client, err := startACP(ctx, cfg, key, nil)
 
 	acpPool.Lock()
 	delete(acpPool.temps, client)
@@ -150,14 +154,34 @@ func retireACPExcept(keep map[string]bool) {
 	}
 	acpPool.Unlock()
 	for _, c := range retired {
-		c := c
-		safeGo("retireACP", func() {
-			for c.busy.Load() > 0 {
-				time.Sleep(time.Second)
-			}
-			c.shutdown(errors.New("agy acp account disabled"))
-		})
+		retireACP(c, errors.New("agy acp account disabled"))
 	}
+}
+
+// AGY can cache a failed first catalog fetch for the lifetime of the process.
+// Replace only a cold resident, leaving healthy sessions and other turns alone.
+func retireColdACP(c *acpClient) {
+	c.mu.Lock()
+	cold := c.models.Fetched.IsZero()
+	c.mu.Unlock()
+	if !cold {
+		return
+	}
+	acpPool.Lock()
+	defer acpPool.Unlock()
+	if acpPool.clients[c.key] == c {
+		delete(acpPool.clients, c.key)
+		retireACP(c, modelDiscoveryError())
+	}
+}
+
+func retireACP(c *acpClient, reason error) {
+	safeGo("retireACP", func() {
+		for c.busy.Load() > 0 {
+			time.Sleep(time.Second)
+		}
+		c.shutdown(reason)
+	})
 }
 
 // livePooledACP returns the running resident for cfg's account, or nil when there is none.
@@ -225,7 +249,10 @@ func retireAllACP() {
 	}
 }
 
-func startACP(cfg Config, key string, bridge *mcpBridge) (*acpClient, error) {
+func startACP(parent context.Context, cfg Config, key string, bridge *mcpBridge) (*acpClient, error) {
+	if err := parent.Err(); err != nil {
+		return nil, classifyAgyError(err, "")
+	}
 	if err := ValidateBinaryPath(cfg.BinaryPath); err != nil {
 		return nil, NewError("invalid_binary", err.Error(), http.StatusBadRequest)
 	}
@@ -297,7 +324,7 @@ func startACP(cfg Config, key string, bridge *mcpBridge) (*acpClient, error) {
 	acpPool.temps[c] = struct{}{}
 	acpPool.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), acpInitTimeout)
+	ctx, cancel := context.WithTimeout(parent, acpInitTimeout)
 	defer cancel()
 	hello, err := c.call(ctx, "initialize", map[string]any{
 		"protocolVersion":    1,
@@ -307,7 +334,7 @@ func startACP(cfg Config, key string, bridge *mcpBridge) (*acpClient, error) {
 	if err != nil {
 		untrackTempACP(c)
 		c.shutdown(err)
-		return nil, c.wrapErr(err)
+		return nil, c.modelSetupError(err)
 	}
 	var handshake struct {
 		AgentInfo    struct{ Version string } `json:"agentInfo"`

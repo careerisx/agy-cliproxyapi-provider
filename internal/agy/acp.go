@@ -512,29 +512,19 @@ func (c *acpClient) wrapErr(err error) error {
 		return err
 	}
 	var rpcErr *acpRPCError
-	if errors.As(err, &rpcErr) {
-		return classifyAgyError(errors.New(rpcErr.Message), "")
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
+	switch {
+	case errors.As(err, &rpcErr):
+		err = classifyAgyError(errors.New(rpcErr.Message), "")
+	case errors.Is(err, context.DeadlineExceeded):
 		return classifyAgyError(err, "")
+	default:
+		err = classifyAgyError(err, c.stderr.String())
 	}
-	return classifyAgyError(err, c.stderr.String())
-}
-
-func isACPModelRejection(err *acpRPCError) bool {
-	if err == nil {
-		return false
+	// Only setACPModel can corroborate a rejection with the current catalog.
+	if AsError(err).Code == errorCodeModelNotFound {
+		return modelDiscoveryError()
 	}
-	if err.Code == -32602 {
-		return true
-	}
-	lower := strings.ToLower(err.Message)
-	return strings.Contains(lower, "model") && (strings.Contains(lower, "not found") ||
-		strings.Contains(lower, "unknown") ||
-		strings.Contains(lower, "not available") ||
-		strings.Contains(lower, "unavailable") ||
-		strings.Contains(lower, "unsupported") ||
-		strings.Contains(lower, "invalid"))
+	return err
 }
 
 type acpSessionInfo struct {
@@ -562,14 +552,14 @@ func (s acpSessionInfo) modelSet() acpModelSet {
 			continue
 		}
 		for _, v := range o.Options {
-			if v.Value != "" {
-				set.Bases = append(set.Bases, acpModelOption{ID: v.Value, Name: v.Name})
+			if id := strings.TrimSpace(v.Value); id != "" {
+				set.Bases = append(set.Bases, acpModelOption{ID: id, Name: v.Name})
 			}
 		}
 	}
 	for _, m := range s.Models.AvailableModels {
-		if m.ModelID != "" {
-			set.Variants = append(set.Variants, acpModelOption{ID: m.ModelID, Name: m.Name})
+		if id := strings.TrimSpace(m.ModelID); id != "" {
+			set.Variants = append(set.Variants, acpModelOption{ID: id, Name: m.Name})
 		}
 	}
 	return set
@@ -809,7 +799,7 @@ func sessionGone(err error) bool {
 }
 
 // runACPOnce runs one turn on reuse's session, or a fresh one. A successful turn leaves the session
-// open for the caller to retain; retryable=true only when the resident died under the request.
+// open for the caller to retain; retryable covers resident exits and discovery failures before any prompt.
 func runACPOnce(ctx context.Context, plan *acpPlan, blocks []acpPromptBlock, onDelta func(string) error, onPromptStart func(), reuse *acpConv) (agyResult, *acpConv, error, bool) {
 	cfg, opts := plan.cfg, plan.opts
 	var c *acpClient
@@ -830,18 +820,26 @@ func runACPOnce(ctx context.Context, plan *acpPlan, blocks []acpPromptBlock, onD
 		}
 	} else {
 		var err error
-		if c, err = acquireACP(cfg); err != nil {
-			return agyResult{}, nil, err, false
+		if c, err = acquireACP(ctx, cfg); err != nil {
+			return agyResult{}, nil, err, isModelDiscoveryError(err)
 		}
 		c.busy.Add(1)
 		defer c.busy.Add(-1)
 		info, err = c.openSession(ctx, resolveSessionWorkdir(cfg.Workdir), opts.ConversationID)
 		if err != nil {
-			return agyResult{}, nil, c.wrapErr(err), !c.alive()
+			err = c.modelSetupError(err)
+		} else {
+			sessionID = info.SessionID
+			err = setACPModel(ctx, c, info, opts)
 		}
-		sessionID = info.SessionID
-		if err := setACPModel(ctx, c, info, opts); err != nil {
-			c.closeSession(sessionID)
+		if err != nil {
+			if sessionID != "" {
+				c.closeSession(sessionID)
+			}
+			if isModelDiscoveryError(err) {
+				retireColdACP(c)
+				return agyResult{}, nil, err, true
+			}
 			return agyResult{}, nil, err, !c.alive()
 		}
 	}
@@ -858,7 +856,8 @@ func runACPOnce(ctx context.Context, plan *acpPlan, blocks []acpPromptBlock, onD
 	blocks, err := prepareACPText(ctx, c, sessionID, blocks, cfg)
 	if err != nil {
 		c.closeSession(sessionID)
-		return agyResult{}, nil, c.wrapErr(err), !c.alive()
+		err = c.wrapErr(err)
+		return agyResult{}, nil, err, !c.alive() && !isModelDiscoveryError(err)
 	}
 	sink := c.register(sessionID)
 	result, err, retryable := runACPTurn(ctx, c, sessionID, sink, blocks, onDelta)
@@ -867,26 +866,10 @@ func runACPOnce(ctx context.Context, plan *acpPlan, blocks []acpPromptBlock, onD
 	}
 	if err != nil {
 		c.closeSession(sessionID)
-		return result, nil, err, retryable
+		return result, nil, err, retryable && !isModelDiscoveryError(err)
 	}
 	c.unregister(sessionID)
 	return result, &acpConv{client: c, sessionID: sessionID, info: info, promptToolKey: catalogKey}, nil, false
-}
-
-func setACPModel(ctx context.Context, c *acpClient, info acpSessionInfo, opts agyOptions) error {
-	model := acpModelChoice(opts, info.modelSet())
-	if model == "" {
-		return nil
-	}
-	_, err := c.call(ctx, "session/set_model", map[string]any{"sessionId": info.SessionID, "modelId": model})
-	if err == nil {
-		return nil
-	}
-	var rpcErr *acpRPCError
-	if errors.As(err, &rpcErr) && isACPModelRejection(rpcErr) {
-		return NewError(errorCodeModelNotFound, "Antigravity model not available: "+model+" ("+rpcErr.Message+")", http.StatusNotFound)
-	}
-	return c.wrapErr(err)
 }
 
 // runACPTurn sends one prompt on an open session and streams its reply through onDelta.

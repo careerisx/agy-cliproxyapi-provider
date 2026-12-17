@@ -281,7 +281,7 @@ func TestACPFollowUpPromptGuardsSlashCommands(t *testing.T) {
 
 func TestACPQuiesceAndShutdown(t *testing.T) {
 	_, pidLog, _, _ := setupFakeACP(t)
-	c, err := acquireACP(CurrentConfig())
+	c, err := acquireACP(context.Background(), CurrentConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -602,8 +602,8 @@ func TestACPResolveSessionWorkdirAndSetModelErrorClassification(t *testing.T) {
 	if !filepath.IsAbs(wd) {
 		t.Fatalf("resolveSessionWorkdir(\"\") = %q, want absolute path", wd)
 	}
-	if !isACPModelRejection(&acpRPCError{Code: -32602, Message: "invalid params"}) {
-		t.Fatal("expected -32602 to classify as model rejection")
+	if isACPModelRejection(&acpRPCError{Code: -32602, Message: "invalid params"}) {
+		t.Fatal("generic invalid parameters must not classify as model rejection")
 	}
 	if isACPModelRejection(&acpRPCError{Code: -32601, Message: "method not found"}) {
 		t.Fatal("-32601 method not found must not classify as model_not_found")

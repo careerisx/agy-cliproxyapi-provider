@@ -98,6 +98,8 @@ for line in sys.stdin:
         live.add(sid)
         result = dict(sessionId=sid, models=dict(availableModels=models), configOptions=[
             dict(id="model", category="model", options=[dict(value="mock-model", name="Mock Model")])])
+        if (pathlib.Path(__file__).parent / "empty-catalog").exists():
+            result = dict(sessionId=sid, configOptions=[dict(id="mode")])
     elif method in ("session/resume", "session/load"):
         assert method == ("session/load" if load_only else "session/resume")
         assert (pathlib.Path(__file__).parent / sid).is_file()
@@ -123,6 +125,9 @@ for line in sys.stdin:
         continue
     else:
         assert method == "session/set_model", method
+        if params["modelId"] == "absent-model":
+            emit(dict(jsonrpc="2.0", id=request["id"], error=dict(code=-32602, message="Unknown model ID: absent-model")))
+            continue
     emit(dict(jsonrpc="2.0", id=request["id"], result=result))
 """)
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
@@ -301,6 +306,28 @@ def main() -> int:
                 assert frames[-1]["response"]["usage"] == openai_payload["usage"]
             else:
                 assert event["error_detail"]["message"] == "closed: stream closed", event
+
+        # CPA uses the first host callback and the structured retry hint to schedule a failed stream.
+        for model, status in [("absent-model", 404), ("mock-model-high", 503)]:
+            if status == 503:
+                (root / "empty-catalog").touch()
+            probe = dict(model="agy-relay/" + model, input="hello", stream=True,
+                         tools=[dict(type="function", name="lookup", parameters=dict(type="object"))])
+            rc, stream = call("executor.execute_stream", {
+                "Model": probe["model"], "Format": "codex", "SourceFormat": "codex",
+                "Payload": base64.b64encode(json.dumps(probe).encode()).decode(), "stream_id": model,
+            })
+            assert rc == 0, stream
+            method, event = events.get(timeout=10)
+            assert method == b"host.stream.close" and event["stream_id"] == model, event
+            detail = event["error_detail"]
+            assert detail["http_status"] == status, detail
+            if status == 503:
+                assert detail["code"] == "agy_model_discovery_failed" and detail["retryable"], detail
+                assert detail["retry_after_seconds"] == 5, detail
+                (root / "empty-catalog").unlink()
+            else:
+                assert detail["code"] == "model_not_found" and not detail.get("retryable"), detail
 
         # Retire the resident and resume with each capability supported by the official CLI.
         response_request["conversation_id"] = conversation_id

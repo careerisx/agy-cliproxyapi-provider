@@ -237,8 +237,11 @@ func (p *acpPlan) routeMCP(req Request) error {
 }
 
 func (p *acpPlan) executeNativeMCP(
-	ctx context.Context, req Request, onText func(string) error,
+	ctx context.Context, req Request, onText func(string) error, onPromptStart func(),
 ) (agyResult, error) {
+	if err := ctx.Err(); err != nil {
+		return agyResult{}, err
+	}
 	cfg, opts, chat := p.cfg, p.opts, p.chatReq
 	trace := &mcpTrace{start: req.received, planned: time.Now()}
 	scope := mcpScope(req, cfg, opts)
@@ -258,6 +261,9 @@ func (p *acpPlan) executeNativeMCP(
 		w, err = mcpTurns.claim(id, scope)
 		if err != nil {
 			return agyResult{}, err
+		}
+		if onPromptStart != nil {
+			onPromptStart()
 		}
 		trace.resumed = time.Now()
 		trace.written = &w.call.written
@@ -283,13 +289,10 @@ func (p *acpPlan) executeNativeMCP(
 		releaseMediaRefs(paths)
 		return agyResult{}, err
 	}
-	t.bridge, err = newMCPBridge(life, cancel, *p.nativeCatalog)
-	if err != nil {
-		cancel()
-		releaseMediaRefs(paths)
-		mcpTurns.finish(t)
-		return agyResult{}, err
-	}
+	// Keep the HTTP stream uncommitted while model discovery can still fail.
+	// Only the selected attempt publishes a bridge to next().
+	ready := make(chan struct{})
+	catalog := *p.nativeCatalog
 	go func() {
 		defer func() {
 			if v := recover(); v != nil {
@@ -302,15 +305,39 @@ func (p *acpPlan) executeNativeMCP(
 			releaseMediaRefs(paths)
 			mcpTurns.finish(t)
 			close(t.done)
-			_ = os.RemoveAll(t.bridge.dir)
 		}()
-		t.result, t.err = t.run(cfg, opts, blocks)
+		t.result, t.err = t.run(cfg, opts, blocks, catalog, ready)
+		if t.bridge == nil && opts.ConversationID == "" && isModelDiscoveryError(t.err) && life.Err() == nil && ctx.Err() == nil {
+			t.result, t.err = t.run(cfg, opts, blocks, catalog, ready)
+		}
 	}()
+	select {
+	case <-ready:
+	case <-t.done:
+		if t.bridge == nil {
+			return agyResult{}, t.err
+		}
+	case <-ctx.Done():
+		cancel()
+		return agyResult{}, ctx.Err()
+	}
+	if onPromptStart != nil {
+		onPromptStart()
+	}
 	return t.next(ctx, trace, chat.Messages, chat.requiredTool, onText)
 }
 
-func (t *mcpTurn) run(cfg Config, opts agyOptions, blocks []acpPromptBlock) (agyResult, error) {
-	c, err := startACP(cfg, "", t.bridge)
+func (t *mcpTurn) run(cfg Config, opts agyOptions, blocks []acpPromptBlock, catalog mcpCatalog, ready chan<- struct{}) (agyResult, error) {
+	// A failed attempt may already have called tools/list. Isolate its
+	// credentials, permissions and readiness signal from the next process.
+	ctx, stop := context.WithCancel(t.ctx)
+	defer stop()
+	bridge, err := newMCPBridge(ctx, t.cancel, catalog)
+	if err != nil {
+		return agyResult{}, err
+	}
+	defer os.RemoveAll(bridge.dir)
+	c, err := startACP(ctx, cfg, "", bridge)
 	if err != nil {
 		return agyResult{}, err
 	}
@@ -332,9 +359,9 @@ func (t *mcpTurn) run(cfg Config, opts agyOptions, blocks []acpPromptBlock) (agy
 			cached.client.closeSession(cached.sessionID)
 		}
 	}
-	info, err := c.openSession(t.ctx, t.bridge.dir, opts.ConversationID)
+	info, err := c.openSession(t.ctx, bridge.dir, opts.ConversationID)
 	if err != nil {
-		return agyResult{}, c.wrapErr(err)
+		return agyResult{}, c.modelSetupError(err)
 	}
 	sid := info.SessionID
 	if opts.ConversationID == "" {
@@ -343,10 +370,12 @@ func (t *mcpTurn) run(cfg Config, opts agyOptions, blocks []acpPromptBlock) (agy
 			return agyResult{}, err
 		}
 	}
-	t.sessionID.Store(&sid)
 	if err := setACPModel(t.ctx, c, info, opts); err != nil {
 		return agyResult{}, err
 	}
+	t.sessionID.Store(&sid)
+	t.bridge = bridge
+	close(ready)
 	timer := time.NewTimer(20 * time.Second)
 	defer timer.Stop()
 	select {
@@ -363,7 +392,7 @@ func (t *mcpTurn) run(cfg Config, opts agyOptions, blocks []acpPromptBlock) (agy
 	}
 	blocks, err = prepareACPText(t.ctx, c, sid, blocks, cfg)
 	if err != nil {
-		return agyResult{}, err
+		return agyResult{}, c.wrapErr(err)
 	}
 	sink := c.register(sid)
 	defer c.unregister(sid)
