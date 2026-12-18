@@ -1,13 +1,16 @@
 package agy
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -52,11 +55,54 @@ func TestMCPPermissions(t *testing.T) {
 	}
 }
 
+func TestMCPFailedListWriteDoesNotPublishCatalog(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	bridge := &mcpBridge{ctx: ctx, token: "test", listed: make(chan struct{})}
+	server, client := net.Pipe()
+	defer client.Close()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		bridge.serveConn(server)
+	}()
+	// net.Pipe is synchronous. Closing without reading forces the reply to fail.
+	if _, err := fmt.Fprintln(client, "test\n"+`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`); err != nil {
+		t.Fatal(err)
+	}
+	client.Close()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("MCP connection did not exit")
+	}
+	c := &acpClient{dead: make(chan struct{})}
+	err := bridge.waitForCatalog(c, time.Millisecond)
+	e := AsError(err)
+	if !retryMCPSetup(err) || e.Code != codeMCPCatalog || e.HTTPStatus != 503 || !e.Retryable || e.RetryAfterSeconds != 5 {
+		t.Fatalf("failed list write must not count as ready: %+v", *e)
+	}
+	cancel()
+	if err := bridge.waitForCatalog(c, time.Second); err != context.Canceled || retryMCPSetup(err) {
+		t.Fatalf("canceled startup: %v", err)
+	}
+}
+
 // Run by TestMain as an agy child. It opens the actual embedded nc relay, then
 // blocks its original ACP prompt on two native tool calls, just like agy.
 func fakeMCPAgent() error {
 	sid := fmt.Sprintf("fake-native-%d", os.Getpid())
 	turnUsage := os.Getenv("CPA_TEST_MCP_TURN_USAGE") == "true"
+	discovery := os.Getenv("CPA_TEST_MCP_DISCOVERY")
+	const pollError = "E1217 17:12:56.123472  25 errorreport.go:287] Failed to poll FetchAvailableModels: Post private-endpoint: EOF\n"
+	writeLog := func(line string) error {
+		if i := slices.Index(os.Args, "--log-file"); i >= 0 && i+1 < len(os.Args) {
+			return os.WriteFile(os.Args[i+1], []byte(line), 0600)
+		}
+		_, err := fmt.Fprint(os.Stderr, line)
+		return err
+	}
 	decoder := json.NewDecoder(os.Stdin)
 	encoder := json.NewEncoder(os.Stdout)
 	relay := exec.Command("nc", "127.0.0.1", "1")
@@ -88,11 +134,11 @@ func fakeMCPAgent() error {
 			return err
 		}
 		var result any = struct{}{}
-		empty := false
+		failSetup := false
 		if trace := os.Getenv("CPA_TEST_MCP_DISCOVERY_TRACE"); trace != "" {
 			_, err := os.Stat(trace)
-			empty = os.IsNotExist(err) || os.Getenv("CPA_TEST_MCP_ALWAYS_EMPTY") == "1"
-			if req.Method == "session/new" || req.Method == "session/prompt" {
+			failSetup = os.IsNotExist(err) || os.Getenv("CPA_TEST_MCP_ALWAYS_FAIL") == "1"
+			if req.Method == "session/new" || req.Method == "session/resume" || req.Method == "session/prompt" || req.Method == "session/set_model" {
 				file, err := os.OpenFile(trace, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 				if err != nil {
 					return err
@@ -104,8 +150,15 @@ func fakeMCPAgent() error {
 		switch req.Method {
 		case "initialize":
 			result = map[string]any{"protocolVersion": 1, "agentInfo": map[string]string{"version": "1.5.20"},
-				"agentCapabilities": map[string]any{"_meta": map[string]any{"antigravity": map[string]bool{"turnUsage": turnUsage}}}}
-		case "session/new":
+				"agentCapabilities": map[string]any{"sessionCapabilities": map[string]any{"resume": struct{}{}}, "_meta": map[string]any{"antigravity": map[string]bool{"turnUsage": turnUsage}}}}
+		case "session/new", "session/resume":
+			if req.Method == "session/resume" {
+				var params struct{ SessionID string }
+				if err := json.Unmarshal(req.Params, &params); err != nil {
+					return err
+				}
+				sid = params.SessionID
+			}
 			if _, err := rpc(1, "initialize", map[string]string{"protocolVersion": "2025-11-25"}); err != nil {
 				return err
 			}
@@ -114,11 +167,33 @@ func fakeMCPAgent() error {
 				return fmt.Errorf("MCP catalog %s: %v", list.Result, err)
 			}
 			session := map[string]any{"sessionId": sid}
-			if !empty {
+			if !failSetup || discovery != "" {
 				session["models"] = json.RawMessage(`{"availableModels":[{"modelId":"test"}]}`)
 			}
+			if failSetup && (discovery == "poll" || discovery == "reject") {
+				if err := writeLog(pollError + strings.Repeat("other startup messages\n", 256)); err != nil {
+					return err
+				}
+			}
+			if discovery == "noise" {
+				if err := writeLog(strings.Replace(pollError, "FetchAvailableModels", "ListExperiments", 1)); err != nil {
+					return err
+				}
+			}
 			result = session
+		case "session/set_model":
+			if discovery == "reject" {
+				if err := encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32602, "message": "Unknown model ID: absent"}}); err != nil {
+					return err
+				}
+				continue
+			}
 		case "session/prompt":
+			if discovery == "late" {
+				if err := writeLog(pollError); err != nil {
+					return err
+				}
+			}
 			if strings.Contains(string(req.Params), "private_schema_marker") || strings.Contains(string(req.Params), "CLIENT-SIDE TOOL CALLING") {
 				return fmt.Errorf("schema leaked into session/prompt")
 			}

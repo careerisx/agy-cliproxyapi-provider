@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"reflect"
 	"strings"
@@ -16,21 +17,22 @@ import (
 )
 
 type mcpTurn struct {
-	usage      mcpTurnUsage
-	pending    atomic.Bool
-	identities map[string]toolIdentity
-	directives string
-	sessionID  atomic.Pointer[string]
-	authID     string
-	ctx        context.Context
-	cancel     context.CancelFunc
-	scope      string
-	home       string
-	bridge     *mcpBridge
-	text       chan string
-	done       chan struct{}
-	result     agyResult
-	err        error
+	usage         mcpTurnUsage
+	pending       atomic.Bool
+	identities    map[string]toolIdentity
+	directives    string
+	sessionID     atomic.Pointer[string]
+	authID        string
+	resultTimeout string
+	ctx           context.Context
+	cancel        context.CancelFunc
+	scope         string
+	home          string
+	bridge        *mcpBridge
+	text          chan string
+	done          chan struct{}
+	result        agyResult
+	err           error
 }
 
 func mcpScope(req Request, cfg Config, opts agyOptions) string {
@@ -282,7 +284,8 @@ func (p *acpPlan) executeNativeMCP(
 	t := &mcpTurn{
 		identities: chat.identities, directives: chat.cacheScope(),
 		authID: req.AuthID, home: cfg.AccountHome, scope: scope,
-		ctx: life, cancel: cancel, text: make(chan string), done: make(chan struct{}),
+		resultTimeout: cfg.MCPResultTimeout,
+		ctx:           life, cancel: cancel, text: make(chan string), done: make(chan struct{}),
 	}
 	if err := mcpTurns.start(t); err != nil {
 		cancel()
@@ -307,7 +310,7 @@ func (p *acpPlan) executeNativeMCP(
 			close(t.done)
 		}()
 		t.result, t.err = t.run(cfg, opts, blocks, catalog, ready)
-		if t.bridge == nil && opts.ConversationID == "" && isModelDiscoveryError(t.err) && life.Err() == nil && ctx.Err() == nil {
+		if t.bridge == nil && opts.ConversationID == "" && retryMCPSetup(t.err) && life.Err() == nil && ctx.Err() == nil {
 			t.result, t.err = t.run(cfg, opts, blocks, catalog, ready)
 		}
 	}()
@@ -325,6 +328,33 @@ func (p *acpPlan) executeNativeMCP(
 		onPromptStart()
 	}
 	return t.next(ctx, trace, chat.Messages, chat.requiredTool, onText)
+}
+
+const codeMCPCatalog = "agy_mcp_catalog_unavailable"
+
+func retryMCPSetup(err error) bool {
+	return isModelDiscoveryError(err) || AsError(err).Code == codeMCPCatalog
+}
+
+func (b *mcpBridge) waitForCatalog(c *acpClient, timeout time.Duration) error {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-b.listed:
+		if !c.alive() {
+			return c.wrapErr(c.deadErr)
+		}
+		return b.ctx.Err()
+	case <-b.ctx.Done():
+		return b.ctx.Err()
+	case <-c.dead:
+		return c.wrapErr(c.deadErr)
+	case <-timer.C:
+		return &Error{
+			Code: codeMCPCatalog, Message: "Antigravity could not load the native MCP tool catalog. Please retry.",
+			HTTPStatus: http.StatusServiceUnavailable, Retryable: true, RetryAfterSeconds: 5,
+		}
+	}
 }
 
 func (t *mcpTurn) run(cfg Config, opts agyOptions, blocks []acpPromptBlock, catalog mcpCatalog, ready chan<- struct{}) (agyResult, error) {
@@ -370,23 +400,23 @@ func (t *mcpTurn) run(cfg Config, opts agyOptions, blocks []acpPromptBlock, cata
 			return agyResult{}, err
 		}
 	}
-	if err := setACPModel(t.ctx, c, info, opts); err != nil {
+	err = setACPModel(t.ctx, c, info, opts)
+	if err == nil {
+		err = bridge.waitForCatalog(c, 20*time.Second)
+	}
+	// A failed poll also invalidates an otherwise plausible "model not found".
+	// Preserve explicit authentication, quota and permission failures.
+	if (err == nil || AsError(err).Code == errorCodeModelNotFound) && bridge.modelPollFailed(c.stderr.String()) {
+		log.Printf("cpa-agy-relay: AGY model catalog poll failed during native MCP startup")
+		return agyResult{}, modelDiscoveryError()
+	}
+	if err != nil {
 		return agyResult{}, err
 	}
+	// From here on even a seed may reach the model. Never replay this turn.
 	t.sessionID.Store(&sid)
 	t.bridge = bridge
 	close(ready)
-	timer := time.NewTimer(20 * time.Second)
-	defer timer.Stop()
-	select {
-	case <-t.bridge.listed:
-	case <-t.ctx.Done():
-		return agyResult{}, t.ctx.Err()
-	case <-c.dead:
-		return agyResult{}, c.wrapErr(c.deadErr)
-	case <-timer.C:
-		return agyResult{}, NewError(CodeRequestScoped, "agy did not load the native MCP tool catalog", 502)
-	}
 	if !c.supportsTurnUsage {
 		t.usage = startMCPUsage(cfg.AccountHome, sid, opts.ConversationID != "")
 	}

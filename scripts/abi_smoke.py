@@ -212,6 +212,7 @@ def main() -> int:
         assert fields["max_prompt_action"]["Default"] == "split"
         assert fields["request_timeout"]["Default"] == "30m"
         assert fields["mcp_batch"]["Default"] is False
+        assert fields["mcp_result_timeout"]["Default"] == "5m"
         assert fields["acp_tool_transport"]["Default"] == "mcp"
         assert fields["acp_tool_transport"]["EnumValues"] == ["mcp", "prompt"]
         for name, field in fields.items():

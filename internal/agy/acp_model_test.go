@@ -161,11 +161,21 @@ func assertModelResult(t *testing.T, err error, status int) {
 }
 
 func TestMCPDiscoveryBeforeKeepalive(t *testing.T) {
+	for _, mode := range []string{"", "poll", "reject"} {
+		t.Run("failure_"+mode, func(t *testing.T) {
+			t.Setenv("CPA_TEST_MCP_DISCOVERY", mode)
+			checkMCPDiscoveryBeforeKeepalive(t)
+		})
+	}
+}
+
+func checkMCPDiscoveryBeforeKeepalive(t *testing.T) {
+	t.Helper()
 	cfg, _ := setupMCPAndPromptAgents(t)
 	cfg.RequestTimeout = "10s"
 	trace := cfg.Workdir + "/trace"
 	t.Setenv("CPA_TEST_MCP_DISCOVERY_TRACE", trace)
-	t.Setenv("CPA_TEST_MCP_ALWAYS_EMPTY", "1")
+	t.Setenv("CPA_TEST_MCP_ALWAYS_FAIL", "1")
 	old := streamKeepaliveOverride
 	streamKeepaliveOverride = time.Millisecond
 	t.Cleanup(func() { streamKeepaliveOverride = old })
@@ -180,12 +190,28 @@ func TestMCPDiscoveryBeforeKeepalive(t *testing.T) {
 	executeStreamACP(req, cfg, agyOptions{NativeModel: "gemini-4-neon", HasTools: true})
 	assertModelResult(t, failure, 503)
 	data, _ := os.ReadFile(trace)
+	if strings.Contains(failure.Error(), "private-endpoint") {
+		t.Fatal("startup diagnostics leaked through the stream")
+	}
+	if os.Getenv("CPA_TEST_MCP_DISCOVERY") == "poll" && bytes.Count(data, []byte("session/set_model")) != 2 {
+		t.Fatalf("expected non-empty catalogs and successful selections: %s", data)
+	}
 	if frames != 0 || bytes.Count(data, []byte("session/new")) != 2 || bytes.Contains(data, []byte("session/prompt")) {
 		t.Fatalf("emitted %d frames, ACP trace: %s", frames, data)
 	}
 }
 
 func TestMCPDiscoveryRecoversBeforeToolDelivery(t *testing.T) {
+	for _, mode := range []string{"", "poll"} {
+		t.Run("failure_"+mode, func(t *testing.T) {
+			t.Setenv("CPA_TEST_MCP_DISCOVERY", mode)
+			checkMCPDiscoveryRecovery(t)
+		})
+	}
+}
+
+func checkMCPDiscoveryRecovery(t *testing.T) {
+	t.Helper()
 	trace := t.TempDir() + "/trace"
 	t.Setenv("CPA_TEST_MCP_DISCOVERY_TRACE", trace)
 	ExerciseMCPRoundTrip(t, func([]byte) {})
@@ -194,5 +220,34 @@ func TestMCPDiscoveryRecoversBeforeToolDelivery(t *testing.T) {
 	if len(log) != 6 || log[0] != "session/new" || log[2] != "session/new" ||
 		log[1] == log[3] || log[4] != "session/prompt" || log[3] != log[5] {
 		t.Fatalf("want two independent sessions and only one prompt, got %s", data)
+	}
+}
+
+func TestMCPStartupDoesNotReplaceExplicitSession(t *testing.T) {
+	cfg, _ := setupMCPAndPromptAgents(t)
+	trace := cfg.Workdir + "/trace"
+	t.Setenv("CPA_TEST_MCP_DISCOVERY_TRACE", trace)
+	t.Setenv("CPA_TEST_MCP_DISCOVERY", "poll")
+	req := fallbackRequest(t, []json.RawMessage{fallbackTool("lookup", "private_schema_marker")}, "auto")
+	_, err := executeNonStreamACP(req, cfg, agyOptions{HasTools: true, ConversationID: "original"})
+	assertModelResult(t, err, 503)
+	data, _ := os.ReadFile(trace)
+	if bytes.Count(data, []byte("session/resume")) != 1 || bytes.Contains(data, []byte("session/new")) || bytes.Contains(data, []byte("session/prompt")) {
+		t.Fatalf("unexpected replay: %s", data)
+	}
+}
+
+func TestMCPStartupIgnoresUnrelatedAndLateFailures(t *testing.T) {
+	for _, mode := range []string{"noise", "late"} {
+		t.Run(mode, func(t *testing.T) {
+			trace := t.TempDir() + "/trace"
+			t.Setenv("CPA_TEST_MCP_DISCOVERY_TRACE", trace)
+			t.Setenv("CPA_TEST_MCP_DISCOVERY", mode)
+			ExerciseMCPRoundTrip(t, func([]byte) {})
+			data, _ := os.ReadFile(trace)
+			if bytes.Count(data, []byte("session/new")) != 1 || bytes.Count(data, []byte("session/prompt")) != 1 {
+				t.Fatalf("unexpected replay: %s", data)
+			}
+		})
 	}
 }

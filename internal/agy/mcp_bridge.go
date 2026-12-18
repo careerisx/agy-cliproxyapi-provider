@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -84,8 +85,36 @@ func newMCPBridge(ctx context.Context, abort context.CancelFunc, catalog mcpCata
 func (b *mcpBridge) configure(cmd *exec.Cmd) {
 	cmd.Dir = b.dir
 	cmd.Args = append(cmd.Args, "--ide-mcp-port", fmt.Sprint(b.listener.Addr().(*net.TCPAddr).Port))
+	if len(b.catalog.tools) > 0 {
+		cmd.Args = append(cmd.Args, "--log-file", b.startupLog())
+	}
 	cmd.Env = append(cmd.Environ(), "PATH="+b.dir+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"CPA_AGY_RELAY_MCP_ADDR="+b.listener.Addr().String(), "CPA_AGY_RELAY_MCP_TOKEN="+b.token)
+}
+
+func (b *mcpBridge) startupLog() string {
+	return filepath.Join(b.dir, ".agents", "acp.log")
+}
+
+// AGY can advertise cached models and accept set_model after a failed poll,
+// yet omit all ide-tools from generation. Inspect only this process's startup
+// diagnostics before the first prompt. Never read the shared account log.
+var failedModelPoll = regexp.MustCompile(`(?m)^(?:[EW][0-9]{4} [^\n]*\.go:[0-9]+\] )?Failed to poll FetchAvailableModels:`)
+
+func (b *mcpBridge) modelPollFailed(stderr string) bool {
+	if len(b.catalog.tools) == 0 {
+		return false
+	}
+	if failedModelPoll.MatchString(stderr) {
+		return true
+	}
+	f, err := os.Open(b.startupLog())
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	data, _ := io.ReadAll(io.LimitReader(f, 1<<20))
+	return failedModelPoll.Match(data)
 }
 
 func (b *mcpBridge) serve() {
@@ -230,8 +259,9 @@ func (b *mcpBridge) serveConn(conn net.Conn) {
 		case "ping":
 			reply(msg.ID, struct{}{}, 0, "")
 		case "tools/list":
-			reply(msg.ID, map[string]any{"tools": b.catalog.tools}, 0, "")
-			b.listOnce.Do(func() { close(b.listed) })
+			if reply(msg.ID, map[string]any{"tools": b.catalog.tools}, 0, "") {
+				b.listOnce.Do(func() { close(b.listed) })
+			}
 		case "tools/call":
 			var p struct {
 				Name      string

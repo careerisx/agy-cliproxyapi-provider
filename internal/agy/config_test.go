@@ -48,8 +48,10 @@ store:
 
 func TestParsePluginConfigRejectsBadTimeout(t *testing.T) {
 	for _, value := range []string{"forever", "-1m", "0s"} {
-		if _, err := ParseConfig([]byte("request_timeout: " + value)); err == nil {
-			t.Fatalf("expected invalid timeout for %q", value)
+		for _, key := range []string{"request_timeout", "mcp_result_timeout"} {
+			if _, err := ParseConfig([]byte(key + ": " + value)); err == nil {
+				t.Fatalf("accepted %s = %q", key, value)
+			}
 		}
 	}
 }

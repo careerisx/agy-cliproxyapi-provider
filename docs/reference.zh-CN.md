@@ -154,6 +154,7 @@ plugins:
 | `workdir` | 空 | 用于媒体处理与区分会话。ACP 进程和会话使用专用临时目录。 |
 | `acp_tool_transport` | `mcp` | 默认按目录大小分三级处理，调用均走原生 MCP。显式选择 `prompt` 可使用隔离的文本工具协议。 |
 | `mcp_batch` | `false` | 开启后，只有客户端显式允许并行时，才提供每批最多 8 项的批量调用。 |
+| `mcp_result_timeout` | `5m` | 原生 MCP 等待单次或整批工具结果的时长。须为正时长，例如 `180s`，且受 `request_timeout` 剩余时间限制。 |
 | `request_timeout` | `30m` | ACP 单轮请求或整条 MCP 调用链的时间预算，须为正时长。 |
 | `reasoning_effort` | 空 | 未在请求中指定时采用的推理强度。 |
 | `dangerously_skip_permissions` | `false` | 兼容旧配置。转发的 ACP 请求始终关闭自动授权。 |
@@ -207,7 +208,9 @@ CPA 额度页加载和手动刷新都会调用 `quota.fetch`。插件每次都�
 
 无效请求体使用 `request_scoped`（HTTP 400），不会让账号进入冷却。只有当新建的 ACP 会话返回了非空模型列表、其中没有目标模型及其推理强度变体，且 `agy` 明确拒绝选用该模型时，插件才返回 `model_not_found`（HTTP 404）。
 
-如果模型列表为空、加载失败，或列表中有该模型但选模时提示不存在，插件会在发送任何提示词、分段内容或工具结果前重建一次新会话。再次失败时返回 `agy_model_discovery_failed`（HTTP 503），并通过 `retry_after_seconds: 5` 建议 CPA 在 5 秒后重试。显式指定会话 ID 时，插件不会为此另开对话。流式请求在选模完成后才启动保活，让 CPA 能在首个 SSE 事件前从 `host.stream.close` 的 `error_detail` 读取状态码和重试时间。
+如果模型列表为空、加载失败，或列表中有该模型但选模时提示不存在，插件会在发送任何提示词、分段内容或工具结果前重建一次新会话。再次失败时返回 `agy_model_discovery_failed`（HTTP 503），并通过 `retry_after_seconds: 5` 建议 CPA 在 5 秒后重试。显式指定会话 ID 时，插件不会为此另开对话。
+
+原生 MCP 还会等待 `tools/list` 成功写回，之后才开始流式保活和发送提示词。等待 20 秒超时时沿用上述重试规则，持续超时返回 `agy_mcp_catalog_unavailable`（HTTP 503）。当请求提供客户端工具时，即使选模成功，插件也会检查当前 AGY 进程的启动日志。若出现 `Failed to poll FetchAvailableModels`，按模型目录加载失败处理。此时 AGY 可能仍列出模型，却未向模型提供客户端工具。日志随本次尝试的临时目录清理。ACP 协议没有提供模型最终收到的工具清单。
 
 ## 多账号管理
 
@@ -339,7 +342,7 @@ AGY_MCP_PROBE_BIN="$(command -v agy)" go test -tags 'mcp_embed mcp_probe' -run '
 前两级增加批量入口会超限或重名时，保留原工具并省略可选入口。第三级遇到重名会使用独立入口名。若上下文也无法完整交付则返回 HTTP 413。上下文中的工具定义仍占用模型输入。
 
 客户端可通过 Responses 或 Chat Completions 接口带回结果。服务端保持原来的 `agy` 请求，收到结果后继续生成。
-单项或整批共用 **150 秒**的结果等待时间，整条链受 `request_timeout` 限制，最多同时保留 **4 条**活跃链。目录变化时，重放需要提供匹配的原始历史及工具调用。
+单项或整批共用一次 `mcp_result_timeout`，默认 **5 分钟**，涵盖客户端审批、执行和上下文压缩。整条链受 `request_timeout` 限制，最多同时保留 **4 条**活跃链。若压缩后只剩摘要、原调用 ID 已丢失，插件无法恢复该调用，也不会猜测结果归属。目录变化时，重放需要提供匹配的原始历史及工具调用。
 本轮回答结束后，专用进程退出。下一轮带工具的用户请求会重新启动进程。普通 ACP 请求可复用常驻进程。
 
 ## 工作目录与权限

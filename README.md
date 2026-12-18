@@ -207,6 +207,7 @@ Reasoning effort can be configured via:
 | `stream_keepalive_interval` | `15s` | Optional duration (minimum `15s`; `0s` disables) to emit no-op streaming content deltas (`""`) while waiting on `agy` after turn initialization, preventing idle client or reverse-proxy timeouts on long turns. |
 | `acp_tool_transport` | `mcp` | Keep tool calls native at all catalog sizes. Select `prompt` for isolated text-based tool calling. |
 | `mcp_batch` | `false` | Offer up to eight independent actions per MCP request if the client explicitly sets `parallel_tool_calls: true`. |
+| `mcp_result_timeout` | `5m` | Maximum wait for one native client result or a whole batch, capped by the remaining `request_timeout`. Accepts positive durations such as `180s`. |
 | `conv_debug_file` | empty | Optional JSONL log file path for troubleshooting ACP session lookup/store fingerprints (contains message excerpts; enable only during short debugging sessions). |
 | `accounts_dir` | empty | Directory holding one agy home per account. Accounts added from the panel go here (`~/.agy-relay-accounts` when empty). See [Multiple accounts](#multiple-accounts). |
 
@@ -250,7 +251,9 @@ Quota errors from `agy` during generation are returned as HTTP 429 with `retryab
 
 Malformed client payloads return `request_scoped` (HTTP 400) without a credential cooldown. AgyRelay returns `model_not_found` (HTTP 404) only when a new ACP session lists other models, omits the requested model and its effort variants, and `agy` explicitly rejects the selection.
 
-If the catalog is empty, fails to load or contradicts the selection error, the plugin retries setup once for a new session before sending any prompt or tool result. If discovery still fails, it returns `agy_model_discovery_failed` (HTTP 503) with `retry_after_seconds: 5`. This retry never starts a new conversation for an explicit session ID. Stream keepalives begin after model selection so CPA can read the status and retry hint from `host.stream.close` before the first SSE event.
+If the catalog is empty, fails to load or contradicts the selection error, the plugin retries setup once for a new session before sending any prompt or tool result. If discovery still fails, it returns `agy_model_discovery_failed` (HTTP 503) with `retry_after_seconds: 5`. This retry never starts a new conversation for an explicit session ID.
+
+Native MCP also waits for a successful `tools/list` reply before starting stream keepalives or sending any prompt segment. A 20-second catalog timeout follows the same retry rule and returns `agy_mcp_catalog_unavailable` (HTTP 503) if it persists. When exposing client tools, the relay checks the current process's startup diagnostics for `Failed to poll FetchAvailableModels` even if model selection succeeded. AGY can still advertise models after this failure while omitting client tools. The CLI log is private to this attempt and removed with its temporary directory. ACP does not report the final tool list seen by the model.
 
 ### Multiple accounts
 
@@ -386,7 +389,7 @@ After applying `tool_choice` and client tool discovery, AgyRelay measures the se
 
 Enable `mcp_batch: true` under `plugins.configs.cpa-agy-relay`. The client must explicitly enable parallel calls and leave tool selection open. A forced tool remains a single call. In the full and compact tiers, the additional `relay_batch` function is omitted on a name collision or budget overflow. The wrapped tier uses a unique name on collision. Requests that depend on earlier results and tool discovery must run separately. The model chooses when to batch. Serial calls can still produce zero-usage continuations.
 
-Each child retains its own Responses call ID and client approval. Return all outputs together, in any order, including denials and errors. The relay pairs them in memory and claims the entire set once. Invalid, partial, expired or repeated sets return HTTP 409. One 150-second deadline covers the set. Disconnects during delivery, cancellation and timeouts invalidate the whole batch.
+Each child retains its own Responses call ID and client approval. Return all outputs together, in any order, including denials and errors. The relay pairs them in memory and claims the entire set once. Invalid, partial, expired or repeated sets return HTTP 409. One `mcp_result_timeout` covers the set. Disconnects during delivery, cancellation and timeouts invalidate the whole batch.
 
 The first request records `mcp.catalog_full`, `mcp.catalog_compact` or `mcp.catalog_wrapped`. On tool handoffs, `mcp.batch_offered` counts responses where batching was available, `mcp.batch_used` counts responses containing a batch of at least two calls, and `mcp.batch_calls` counts their children. The handoff ratio is distinct from the fraction of tasks that use batching.
 
@@ -397,7 +400,9 @@ make mcp-relay
 AGY_LIVE_CANARY=1 go test -tags 'mcp_embed integration' -run '^TestMCPUpstreamCanary$' -count=1 -timeout 9m -v ./internal/agy
 ```
 
-When agy calls a tool, CPA returns a client tool call with a unique ID. Send the result with that ID through the usual Responses or Chat Completions API. The client executes the tool under its own permissions. The server keeps the original agy prompt open for the result. A chain can call several tools in succession. Each result has a 150-second deadline and the entire chain uses `request_timeout`. Up to four chains can be live at once. Expired and already answered calls return HTTP 409. A changed tool catalog can be replayed from the supplied transcript. When the answer finishes, the dedicated process exits. A new tool-enabled user turn pays its startup cost again.
+When agy calls a tool, CPA returns a client tool call with a unique ID. Send the result with that ID through the usual Responses or Chat Completions API. The client executes the tool under its own permissions. The server keeps the original agy prompt open for the result. A chain can call several tools in succession. Each handoff waits up to `mcp_result_timeout` (default 5 minutes) for approval, execution and any client context compaction. The entire chain stays within `request_timeout`. Up to four chains can be live at once.
+
+If compaction drops the original call ID, a summary cannot resume that pending call. The relay never guesses which pending action a summary describes. Expired and already answered calls return HTTP 409. A changed tool catalog can be replayed from the supplied transcript. When the answer finishes, the dedicated process exits. A new tool-enabled user turn pays its startup cost again.
 
 Run `make test` for the relay and two-request round-trip tests.
 

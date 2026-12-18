@@ -308,6 +308,56 @@ func TestBatchLifetime(t *testing.T) {
 	}
 }
 
+func TestMCPResultWait(t *testing.T) {
+	t.Parallel()
+	cfg := DefaultConfig()
+	if cfg.MCPResultTimeout != "5m" {
+		t.Fatalf("default result timeout = %q", cfg.MCPResultTimeout)
+	}
+	turn := &mcpTurn{ctx: context.Background()}
+	if got := turn.resultWait(); got != 5*time.Minute {
+		t.Fatalf("default wait = %v, must cover a 168s compaction", got)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	turn.ctx = ctx
+	if got := turn.resultWait(); got <= 0 || got > time.Minute {
+		t.Fatalf("result wait exceeds remaining request budget: %v", got)
+	}
+}
+
+func TestMCPResultTimeoutExpiresWholeBatch(t *testing.T) {
+	t.Parallel()
+	cfg, err := ParseConfig([]byte("mcp-result-timeout: 25ms"))
+	if err != nil || cfg.MCPResultTimeout != "25ms" {
+		t.Fatalf("timeout config = %q, %v", cfg.MCPResultTimeout, err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := mcpTurnRegistry{live: map[*mcpTurn]bool{}, waiting: map[string]*mcpWaiter{}}
+	turn := &mcpTurn{ctx: ctx, cancel: cancel, resultTimeout: cfg.MCPResultTimeout}
+	if err := r.start(turn); err != nil {
+		t.Fatal(err)
+	}
+	defer r.finish(turn)
+	if err := r.park(turn, &mcpInvocation{calls: []toolcall.Call{{ID: "a"}, {ID: "b"}}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("configured timeout did not cancel the turn")
+	}
+	for _, id := range []string{"a", "b"} {
+		if _, err := r.claim(id, ""); mcpErrorStatus(err) != 409 {
+			t.Fatalf("late result %s: %v", id, err)
+		}
+	}
+	if len(r.waiting) != 0 {
+		t.Fatal("orphaned child IDs")
+	}
+}
+
 func TestMCPBatchConfig(t *testing.T) {
 	t.Parallel()
 	cfg, err := ParseConfig([]byte("mcp_batch: true"))

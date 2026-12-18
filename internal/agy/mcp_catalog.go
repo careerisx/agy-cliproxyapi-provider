@@ -14,7 +14,7 @@ import (
 // Leave headroom for the prefixes and framing added by agy.
 const mcpCatalogBytes = 18000 * 3
 
-const mcpInstructions = "Use only the client tools provided by the ide-tools MCP server. Call them as native functions. The files and shell belong to the client. For reads, searches, edits and commands, choose the matching ide-tools function. Built-in tools such as read_file and run_command are blocked. If no client tool fits, explain what is missing. Do not retry a blocked tool.\n\n"
+const mcpInstructions = "Use only the client tools provided by the ide-tools MCP server. Call them directly as native functions. Do not use the built-in list_resources to discover client tools. The files and shell belong to the client. For reads, searches, edits and commands, choose the matching ide-tools function. Built-in tools such as read_file and run_command are blocked. If no client tool fits, explain what is missing. Do not retry a blocked tool.\n\n"
 
 type mcpTool struct {
 	Name        string          `json:"name"`

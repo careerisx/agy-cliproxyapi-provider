@@ -495,6 +495,10 @@ func pluginConfigFields() []configField {
 			Description: "Offer relay_batch for independent client tools when parallel_tool_calls is explicitly true. Disabled by default.",
 		},
 		{
+			Name: "mcp_result_timeout", Type: "string", Default: defaults.MCPResultTimeout,
+			Description: "Wait for client results per native MCP call or batch, up to the remaining request_timeout. Use a positive duration such as 5m.",
+		},
+		{
 			Name: "conv_debug_file", Type: "string", Default: defaults.ConvDebugFile,
 			Description: "Leave empty to disable ACP session reuse logging. " +
 				"Set a JSONL file path to log session lookups and message excerpts.",

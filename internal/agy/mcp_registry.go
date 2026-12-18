@@ -9,7 +9,17 @@ import (
 
 const maxMCPTurns = 4
 
-const mcpResultTimeout = 150 * time.Second
+// Each handoff has its own wait, but never extends the original turn.
+func (t *mcpTurn) resultWait() time.Duration {
+	wait, err := time.ParseDuration(t.resultTimeout)
+	if err != nil || wait <= 0 {
+		wait, _ = time.ParseDuration(defaultMCPResultTimeout)
+	}
+	if deadline, ok := t.ctx.Deadline(); ok {
+		return min(wait, time.Until(deadline))
+	}
+	return wait
+}
 
 type mcpWaiter struct {
 	history string
@@ -85,7 +95,7 @@ func (r *mcpTurnRegistry) park(t *mcpTurn, call *mcpInvocation, history string) 
 	for _, child := range call.calls {
 		r.waiting[child.ID] = w
 	}
-	w.timer = time.AfterFunc(mcpResultTimeout, func() { r.expire(w) })
+	w.timer = time.AfterFunc(t.resultWait(), func() { r.expire(w) })
 	return nil
 }
 

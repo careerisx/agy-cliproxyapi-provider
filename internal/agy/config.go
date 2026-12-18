@@ -30,6 +30,7 @@ type Config struct {
 	StreamKeepaliveInterval string
 	ACPToolTransport        string
 	MCPBatch                bool
+	MCPResultTimeout        string
 	ConvDebugFile           string
 	// AccountHome is the HOME given to agy for the account selected by CLIProxyAPI.
 	// It comes from the "home" field of the agy auth file, never from the plugin YAML.
@@ -46,15 +47,17 @@ func DefaultConfig() Config {
 		MaxPromptAction:         PromptActionSplit,
 		StreamKeepaliveInterval: defaultStreamKeepalive,
 		ACPToolTransport:        "mcp",
+		MCPResultTimeout:        defaultMCPResultTimeout,
 	}
 }
 
 const (
-	PromptActionSplit      = "split"
-	PromptActionError      = "error"
-	defaultMaxPromptBytes  = 150000
-	defaultStreamKeepalive = "15s"
-	minStreamKeepalive     = 15 * time.Second
+	PromptActionSplit       = "split"
+	PromptActionError       = "error"
+	defaultMaxPromptBytes   = 150000
+	defaultStreamKeepalive  = "15s"
+	defaultMCPResultTimeout = "5m"
+	minStreamKeepalive      = 15 * time.Second
 )
 
 // acpSettingsChanged reports a change that running resident agy processes cannot pick up.
@@ -341,11 +344,15 @@ func ParseConfig(raw []byte) (Config, error) {
 				return Config{}, fmt.Errorf("line %d: %w", lineNo+1, err)
 			}
 			cfg.Workdir = cleaned
-		case "request_timeout":
+		case "request_timeout", "mcp_result_timeout":
 			if d, err := time.ParseDuration(value); err != nil || d <= 0 {
-				return Config{}, fmt.Errorf("line %d: request_timeout must be a positive duration, got %q", lineNo+1, value)
+				return Config{}, fmt.Errorf("line %d: %s must be a positive duration, got %q", lineNo+1, key, value)
 			}
-			cfg.RequestTimeout = value
+			if key == "mcp_result_timeout" {
+				cfg.MCPResultTimeout = value
+			} else {
+				cfg.RequestTimeout = value
+			}
 		case "dangerously_skip_permissions":
 			parsed, err := strconv.ParseBool(value)
 			if err != nil {
