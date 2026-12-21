@@ -38,6 +38,8 @@ type mcpPages struct {
 	bytes         int
 	closed        bool
 	reads, misses int64
+	sources       []mcpPageSource
+	skipHistory   bool
 }
 
 type mcpPage struct {
@@ -54,6 +56,7 @@ func (p *mcpPages) close() {
 	defer p.mu.Unlock()
 	p.closed = true
 	p.entries = nil
+	p.sources = nil
 	p.bytes = 0
 }
 

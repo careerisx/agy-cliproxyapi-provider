@@ -95,6 +95,9 @@ func TestNativeToolResponseUsageByClient(t *testing.T) {
 				if metrics["mcp."+state] != 1 {
 					t.Fatalf("step %d, want %s: %v", step, state, metrics)
 				}
+				if tc.turnUsage && (metrics["acp.context_used"] != 19 || metrics["acp.context_size"] != 1048576) {
+					t.Fatalf("missing context window on step %d: %v", step, metrics)
+				}
 				if _, ok := metrics["mcp.first_frame_ms"]; ok != (step == 0) {
 					t.Fatalf("step %d: unexpected first frame timing %v", step, metrics)
 				}

@@ -404,11 +404,15 @@ When agy calls a tool, CPA returns a client tool call with a unique ID. Send the
 
 If compaction drops the original call ID, a summary cannot resume that pending call. The relay never guesses which pending action a summary describes. Expired and already answered calls return HTTP 409. A changed tool catalog can be replayed from the supplied transcript. When the answer finishes, the dedicated process exits. A new tool-enabled user turn pays its startup cost again.
 
-### Large tool results
+### Large tool results and conversation reuse
 
 AGY 1.5.31 replaces text over 10,240 bytes with a preview and a server file path. Native MCP checks the joined UTF-8 text of each response, including separators and batch labels, before that happens. Larger responses get a head and tail preview plus a random result ID. The model can request missing ranges from `relay_read_result` with `result_id`, byte `offset` and an optional `limit` of 4 to 8,192 bytes. Follow `next_offset` until `eof=true`. Media stays separate. The reader uses a different name on collision and cannot execute a client tool, open files, or satisfy a required client call.
 
 Each live bridge holds up to 8 MiB of result text in memory. IDs expire after five minutes or at turn end. New entries evict the oldest first. A single result above the cap gets an explicit truncation notice and no reader ID. CPA receives `mcp.result_bytes`, `mcp.result_paged`, `mcp.result_truncated`, `mcp.result_evicted`, `mcp.result_page_reads` and `mcp.result_page_errors` when nonzero. The first counts text bytes, the next three count results and the last two count local reads. Page reads stay inside the MCP bridge.
+
+For stateless follow-ups the new process can resume a completed CLI session and send only new user messages with current instructions. The plugin keeps up to 256 single-use session references, history fingerprints and page positions for 30 minutes. Reuse requires matching account, client credentials, model, instructions, tools, parallel call settings and submitted history. New page IDs are built from the matching text the client supplied again. A history miss, unsupported page reconstruction or missing CLI session falls back to a full prompt before generation. Explicit session IDs keep their existing semantics.
+
+CPA receives `acp.history_reused` in messages. Valid ACP context samples supply `acp.context_used`, `acp.context_size` in tokens and `acp.context_usage_bps` in basis points (7,500 means 75%). These snapshots can decrease after compaction. They do not affect billing or trigger compaction. The loopback page probe checks the middle of a 128 KiB result and a subsequent session resume.
 
 Run `make test` for the relay and two-request round-trip tests.
 

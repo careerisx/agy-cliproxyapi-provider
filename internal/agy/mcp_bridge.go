@@ -60,7 +60,7 @@ type mcpBridge struct {
 	pages      mcpPages
 }
 
-func newMCPBridge(ctx context.Context, abort context.CancelFunc, catalog mcpCatalog) (*mcpBridge, error) {
+func newMCPBridge(ctx context.Context, abort context.CancelFunc, catalog mcpCatalog, pages *mcpPages) (*mcpBridge, error) {
 	dir, err := guardedWorkdir(true)
 	if err != nil {
 		return nil, err
@@ -78,6 +78,12 @@ func newMCPBridge(ctx context.Context, abort context.CancelFunc, catalog mcpCata
 	b := &mcpBridge{
 		ctx: ctx, abort: abort, catalog: catalog, listener: l, dir: dir,
 		token: mcpSecret(32), listed: make(chan struct{}), calls: make(chan *mcpInvocation),
+	}
+	if pages != nil {
+		// Transfer the prebuilt data before publishing the bridge. Every
+		// attempt owns its own lock and counters, including empty bridges.
+		b.pages.entries, b.pages.bytes, b.pages.sources = pages.entries, pages.bytes, pages.sources
+		pages.entries, pages.bytes, pages.sources = nil, 0, nil
 	}
 	go b.serve()
 	return b, nil
