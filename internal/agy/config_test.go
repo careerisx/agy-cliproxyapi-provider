@@ -58,10 +58,11 @@ func TestParsePluginConfigRejectsBadTimeout(t *testing.T) {
 
 func TestParseModelPrefix(t *testing.T) {
 	cases := map[string]string{
-		"":                          "agy",
+		"":                          "",
 		"model_prefix:":             "",
 		"model_prefix: null":        "",
 		`model_prefix: ""`:          "",
+		"model_prefix: agy":         "agy",
 		"model_prefix: antigravity": "antigravity",
 	}
 	for yaml, want := range cases {

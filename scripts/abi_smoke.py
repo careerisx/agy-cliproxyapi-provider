@@ -203,7 +203,7 @@ def main() -> int:
         for key in ("executor_input_formats", "executor_output_formats"):
             assert result["capabilities"][key] == ["responses", "codex"]
         fields = {f["Name"]: f for f in result["metadata"]["ConfigFields"]}
-        assert result["metadata"]["Name"] == "agy-cliproxyapi-provider"
+        assert result["metadata"]["Name"] == "Antigravity CLI"
         logo_type, logo_data = result["metadata"]["Logo"].split(",", 1)
         assert logo_type == "data:image/svg+xml;base64"
         logo_path = pathlib.Path(__file__).resolve().parents[1] / "internal/plugin/assets/agy-relay.svg"
@@ -211,7 +211,7 @@ def main() -> int:
         assert "mode" not in fields
         assert fields["max_prompt_action"]["Default"] == "split"
         assert fields["request_timeout"]["Default"] == "30m"
-        assert fields["model_prefix"]["Default"] == "agy"
+        assert fields["model_prefix"]["Default"] == ""
         assert fields["mcp_batch"]["Default"] is False
         assert fields["mcp_result_timeout"]["Default"] == "5m"
         assert fields["acp_tool_transport"]["Default"] == "mcp"
@@ -234,32 +234,32 @@ def main() -> int:
         if rc != 0 or not model_response.get("ok"):
             raise RuntimeError(f"model registration failed: {model_response}")
         model_ids = [m["ID"] for m in model_response["result"]["Models"]]
-        if model_ids != ["agy/default"]:
+        if model_ids != ["default"]:
             raise RuntimeError(f"expected default model: {model_ids}")
 
         rc, auth_models = call("model.for_auth", {"Metadata": {"home": tmp}})
         if rc != 0 or not auth_models.get("ok"):
             raise RuntimeError(f"model.for_auth failed: {auth_models}")
         auth_model_by_id = {m["ID"]: m for m in auth_models["result"]["Models"]}
-        if "agy/mock-model-high" not in auth_model_by_id or "agy/mock-model-xhigh" not in auth_model_by_id or "agy/mock-model" not in auth_model_by_id:
+        if "mock-model-high" not in auth_model_by_id or "mock-model-xhigh" not in auth_model_by_id or "mock-model" not in auth_model_by_id:
             raise RuntimeError(f"expected discovered models: {list(auth_model_by_id)}")
-        if auth_model_by_id["agy/mock-model-high"]["Name"] != "agy/mock-model-high" or auth_model_by_id["agy/mock-model-high"]["DisplayName"] != "Mock Model (High)":
-            raise RuntimeError(f"unexpected Name/DisplayName: {auth_model_by_id['agy/mock-model-high']}")
+        if auth_model_by_id["mock-model-high"]["Name"] != "mock-model-high" or auth_model_by_id["mock-model-high"]["DisplayName"] != "Mock Model (High)":
+            raise RuntimeError(f"unexpected Name/DisplayName: {auth_model_by_id['mock-model-high']}")
         model_ids = list(auth_model_by_id)
 
-        rc, route = call("model.route", {"RequestedModel": "agy/mock-model(high)"})
+        rc, route = call("model.route", {"RequestedModel": "mock-model(high)"})
         if rc != 0 or route["result"]["Handled"]:
             raise RuntimeError(f"model.route must not handle under oauth scope: {route}")
 
         response_request = {
-            "model": "agy/mock-model-high",
+            "model": "mock-model-high",
             "input": [{"role": "user", "content": "hello"}],
             "reasoning": {"effort": "high"},
         }
         rc, execution = call(
             "executor.execute",
             {
-                "Model": "agy/mock-model-high",
+                "Model": "mock-model-high",
                 "Payload": base64.b64encode(json.dumps(response_request).encode()).decode(),
             },
         )
@@ -316,7 +316,7 @@ def main() -> int:
         for model, status in [("absent-model", 404), ("mock-model-high", 503)]:
             if status == 503:
                 (root / "empty-catalog").touch()
-            probe = dict(model="agy/" + model, input="hello", stream=True,
+            probe = dict(model=model, input="hello", stream=True,
                          tools=[dict(type="function", name="lookup", parameters=dict(type="object"))])
             rc, stream = call("executor.execute_stream", {
                 "Model": probe["model"], "Format": "codex", "SourceFormat": "codex",
@@ -357,10 +357,10 @@ def main() -> int:
             assert resumed["output"][0]["content"][0]["text"] == "mock response", resumed
 
         # A client prompt must never be expanded as an agy slash command.
-        slash_request = {"model": "agy/mock-model-high", "input": [{"role": "user", "content": "/usage"}]}
+        slash_request = {"model": "mock-model-high", "input": [{"role": "user", "content": "/usage"}]}
         rc, execution = call(
             "executor.execute",
-            {"Model": "agy/mock-model-high", "Payload": base64.b64encode(json.dumps(slash_request).encode()).decode()},
+            {"Model": "mock-model-high", "Payload": base64.b64encode(json.dumps(slash_request).encode()).decode()},
         )
         if rc != 0 or not execution.get("ok"):
             raise RuntimeError(f"slash-command executor call failed: {execution}")
@@ -369,10 +369,10 @@ def main() -> int:
             raise RuntimeError(f"client prompt was run as a slash command: {slash_payload}")
 
         # Client payload faults must not cool down the agy credential.
-        bad_request = {"model": "agy/mock-model-high", "input": []}
+        bad_request = {"model": "mock-model-high", "input": []}
         rc, execution = call(
             "executor.execute",
-            {"Model": "agy/mock-model-high", "Payload": base64.b64encode(json.dumps(bad_request).encode()).decode()},
+            {"Model": "mock-model-high", "Payload": base64.b64encode(json.dumps(bad_request).encode()).decode()},
         )
         if rc == 0 or execution["error"]["code"] != "request_scoped" or execution["error"]["http_status"] != 400:
             raise RuntimeError(f"expected request_scoped 400: {execution}")

@@ -21,7 +21,7 @@ curl http://127.0.0.1:8317/v1/chat/completions \
   -H 'Content-Type: application/json' \
   -H 'Authorization: Bearer YOUR_CLIPROXY_API_KEY' \
   -d '{
-    "model": "agy/default",
+    "model": "default",
     "messages": [{"role": "user", "content": "用一段话说明这个仓库的用途。"}]
   }'
 ```
@@ -30,7 +30,7 @@ curl http://127.0.0.1:8317/v1/chat/completions \
 
 ```json
 {
-  "model": "agy/default",
+  "model": "default",
   "stream": true,
   "stream_options": {"include_usage": true},
   "messages": [{"role": "user", "content": "写一个简短的 Go 示例。"}]
@@ -92,7 +92,7 @@ curl http://127.0.0.1:8317/v1/chat/completions \
   -H 'Content-Type: application/json' \
   -H 'Authorization: Bearer YOUR_CLIPROXY_API_KEY' \
   -d '{
-    "model": "agy/default",
+    "model": "default",
     "conversation_id": "YOUR_PREVIOUS_CONVERSATION_ID",
     "messages": [{"role": "user", "content": "把上一条回答概括成三点。"}]
   }'
@@ -110,7 +110,7 @@ curl http://127.0.0.1:8317/v1/chat/completions \
   -H 'Authorization: Bearer YOUR_CLIPROXY_API_KEY' \
   -H 'X-AGY-Continue-On-Another-Account: true' \
   -d '{
-    "model": "agy/default",
+    "model": "default",
     "conversation_id": "YOUR_PREVIOUS_CONVERSATION_ID",
     "agy_replay_summary": "我们比较了两种设计，决定采用较简单的方案。",
     "messages": [{"role": "user", "content": "第一步该实现什么？"}]
@@ -125,9 +125,9 @@ curl http://127.0.0.1:8317/v1/chat/completions \
 
 可选值为 `low`、`medium`、`high`、`xhigh` 和 `max`，实际可用等级由模型决定。多个位置同时指定强度时，插件优先采用下列靠前的设置。
 
-1. CPA 的括号后缀，例如 `agy/gemini-4-hydrogen(xhigh)`。
-2. 冒号后缀，例如 `agy/default:xhigh` 或 `agy/gemini-3.8-flash:high`。
-3. 模型名自带的等级后缀，例如 `agy/gemini-3.8-flash-medium`。插件会解析出基础模型和强度。
+1. CPA 的括号后缀，例如 `gemini-4-hydrogen(xhigh)`。
+2. 冒号后缀，例如 `default:xhigh` 或 `gemini-3.8-flash:high`。
+3. 模型名自带的等级后缀，例如 `gemini-3.8-flash-medium`。插件会解析出基础模型和强度。
 4. 请求体中的 `reasoning_effort`。在客户端有单独的强度选择器时，可以选基础模型名并通过该字段指定等级。
 5. 请求头 `X-AGY-Effort` 或 `X-Reasoning-Effort`，其次是请求元数据中的 `reasoning_effort` 或 `effort`。
 6. 插件配置中的 `reasoning_effort`，最后才是模型默认值。支持强度设置的 Gemini 默认 `high`，GPT-OSS 默认 `medium`。Claude 等不支持此设置的模型会使用基础模型。
@@ -144,15 +144,14 @@ plugins:
     agy-cliproxyapi-provider:
       enabled: true
       binary_path: "/opt/agy/bin/agy"
-      model_prefix: "agy"
 ```
 
-所有字段都位于 `plugins.configs.agy-cliproxyapi-provider` 下。省略 `model_prefix` 时，默认模型 ID 为 `agy/default`。显式设置 `model_prefix: ""` 时，默认模型 ID 为 `default`。下表中的「空」表示可以省略该项。
+所有字段都位于 `plugins.configs.agy-cliproxyapi-provider` 下。省略 `model_prefix` 或在面板中留空时，默认模型 ID 为 `default`。填入 `agy` 后，默认模型 ID 为 `agy/default`。下表中的「空」表示可以省略该项。
 
 | 字段 | 默认值 | 用途 |
 | --- | --- | --- |
 | `binary_path` | `agy` | 官方 Antigravity CLI 的可执行文件名或绝对路径。 |
-| `model_prefix` | `agy` | 模型 ID 的前缀，使用不带斜杠的单段名称。显式留空时直接发布模型名。 |
+| `model_prefix` | 空 | 模型 ID 的前缀，使用不带斜杠的单段名称。留空时直接发布模型名。 |
 | `workdir` | 空 | 用于媒体处理与区分会话。ACP 进程和会话使用专用临时目录。 |
 | `acp_tool_transport` | `mcp` | 默认按目录大小分三级处理，调用均走原生 MCP。显式选择 `prompt` 可使用隔离的文本工具协议。 |
 | `mcp_batch` | `false` | 开启后，只有客户端显式允许并行时，才提供每批最多 8 项的批量调用。 |
@@ -200,7 +199,7 @@ Antigravity 按模型分组跟踪额度，例如 *Gemini Models* 和 *Claude and
 }
 ```
 
-CPA 额度页加载和手动刷新都会调用 `quota.fetch`。插件每次都主动查询，失败时向 CPA 返回错误。agy-cliproxyapi-provider 账号页会标明刷新失败和上次成功查询时间，只显示尚未过期的历史额度。已过期的窗口显示“已过期，额度未知”。
+CPA 额度页加载和手动刷新都会调用 `quota.fetch`。插件每次都主动查询，失败时向 CPA 返回错误。Antigravity CLI 账号页会标明刷新失败和上次成功查询时间，只显示尚未过期的历史额度。已过期的窗口显示“已过期，额度未知”。
 
 读取插件的 `/limits` 和 `/accounts` 接口时，即使 HTTP 状态为 200，也要检查报告或各账号的 `error` 字段。查询失败时，`fetched_at` 保留上次成功时间，已过期窗口的 `remaining_fraction` 为 `null`。没有历史数据时，`/limits` 返回 HTTP 502。
 
@@ -224,13 +223,13 @@ CPA 额度页加载和手动刷新都会调用 `quota.fetch`。插件每次都�
 
 ### 在管理面板中添加账号
 
-1. 在与 CPA 同源的管理面板勾选「记住密码」并登录，打开侧栏的 **agy-cliproxyapi-provider accounts**。账号页读取该站点保存的管理登录信息，兼容 CPAMC 的 `enc::v2::` 及旧版存储格式。
+1. 在与 CPA 同源的管理面板勾选「记住密码」并登录，打开侧栏的 **Antigravity CLI accounts**。账号页读取该站点保存的管理登录信息，兼容 CPAMC 的 `enc::v2::` 及旧版存储格式。
 2. 点击「添加账号」，然后点击「打开 Google 登录页」，或复制链接到其他浏览器配置文件，用目标账号登录。
 3. 将 Google 显示的授权码粘贴回账号页并点击「添加」。登录成功后就可以看到账号状态、模型分组和剩余额度。
 
 账号页跟随同源 CPA 面板的语言设置。面板选用简体或繁体中文时，账号页显示简体中文，其他语言显示英文。分享屏幕前可以启用「隐藏邮箱地址」，页面会用编号代替账号名，同时隐藏凭据文件名和主目录。该偏好保存在当前浏览器，仅影响页面显示。
 
-管理面板的 OAuth 登录页也有 **agy-cliproxyapi-provider** 入口。该入口需要粘贴完整的 `antigravity.google/oauth-callback` 回调 URL。侧栏账号页可以直接粘贴授权码。
+管理面板的 OAuth 登录页也有 **Antigravity CLI** 入口。该入口需要粘贴完整的 `antigravity.google/oauth-callback` 回调 URL。侧栏账号页可以直接粘贴授权码。
 
 面板添加账号支持 Linux 和 macOS。插件在 `accounts_dir` 下创建新主目录并启动官方 CLI 登录，把用户粘贴的授权码交给 `agy`。令牌由 `agy` 自行交换和保存，CPA 的凭据文件只需指向该账号的主目录。
 
@@ -269,7 +268,7 @@ plugins:
 
 - 新对话遵循 CPA 的 `routing.strategy`。默认的 `round-robin` 在同一优先级的可用账号间轮询，`fill-first` 优先使用第一个可用账号。在支持 `weighted-round-robin` 的 CPA 上，可以为凭据文件设置数字 `weight`。例如权重 `3` 和 `1` 对应大约 75% 和 25% 的请求数，实际 token 消耗取决于各次请求。各账号单独计算额度。
 - 已有原生会话默认使用原账号。客户端可以显式携带历史或摘要换账号继续。[继续会话](#继续会话)
-- **停用**会使账号退出轮询，并撤销该账号的模型注册，登录状态仍保留。所有 `agy-relay` 账号都停用后，CPA 将不再注册 `agy/` 模型。要整体停止提供服务，可以停用插件。
+- **停用**会使账号退出轮询，并撤销该账号的模型注册，登录状态仍保留。要整体停止提供服务，可以停用插件。
 - **移除**会删除 CPA 凭据文件，保留 `agy` 账号主目录和登录状态。插件在签发过凭据的主目录中写入 `.cpa-agy-relay-auth-file-issued` 标记，防止重新加载时自动导入已移除的账号。需要重新导入时，可以删除该标记。
 - 插件通过每个启用账号的 ACP 会话查询可用模型。查询失败时会调用 `agy models`。各账号拥有独立的 `agy` 设置、MCP 服务和插件，共享同一个 `workdir`。
 

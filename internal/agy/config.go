@@ -42,7 +42,6 @@ type Config struct {
 func DefaultConfig() Config {
 	return Config{
 		BinaryPath:              "agy",
-		ModelPrefix:             defaultModelPrefix,
 		RequestTimeout:          "30m",
 		LimitsTracking:          true,
 		LimitsRefreshInterval:   "1m",
@@ -55,7 +54,6 @@ func DefaultConfig() Config {
 }
 
 const (
-	defaultModelPrefix      = "agy"
 	PromptActionSplit       = "split"
 	PromptActionError       = "error"
 	defaultMaxPromptBytes   = 150000

@@ -292,7 +292,7 @@ func estimateTokens(text string) int {
 
 func displayModel(model string) string {
 	if strings.TrimSpace(model) == "" {
-		return defaultModelPrefix + "/default"
+		return "default"
 	}
 	return model
 }

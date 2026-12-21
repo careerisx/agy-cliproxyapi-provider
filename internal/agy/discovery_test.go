@@ -88,7 +88,7 @@ func (e discoveryEnv) AuthFile(t *testing.T, file, content string) {
 func modelIDs(models []Model) []string {
 	var ids []string
 	for _, m := range models {
-		if m.ID != "agy-relay/default" && m.ID != "agy/default" {
+		if m.ID != "agy-relay/default" && m.ID != "default" {
 			ids = append(ids, m.ID)
 		}
 	}
@@ -233,10 +233,10 @@ func TestRequestTimeHomeDoesNotFlipAccountCatalogs(t *testing.T) {
 
 	requestCfg := env.cfg
 	requestCfg.AccountHome = b
-	if native := resolveNativeModel("agy/model-b", requestCfg); native != "model-b" {
+	if native := resolveNativeModel("model-b", requestCfg); native != "model-b" {
 		t.Fatalf("resolveNativeModel = %q", native)
 	}
-	if got := mustForAuth(t, a); !reflect.DeepEqual(got, []string{"agy/model-a", "agy/shared"}) {
+	if got := mustForAuth(t, a); !reflect.DeepEqual(got, []string{"model-a", "shared"}) {
 		t.Fatalf("account a flipped to %v", got)
 	}
 }
@@ -330,7 +330,7 @@ func TestModelForAuthDiscoveryFailureIsRetryableAndNotCached(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(flaky, "ok"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := mustForAuth(t, flaky); !reflect.DeepEqual(got, []string{"agy/model-flaky"}) {
+	if got := mustForAuth(t, flaky); !reflect.DeepEqual(got, []string{"model-flaky"}) {
 		t.Fatalf("after recovery: %v", got)
 	}
 }

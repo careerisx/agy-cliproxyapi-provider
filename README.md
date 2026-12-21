@@ -2,7 +2,7 @@
 
 English · [简体中文](README.zh-CN.md)
 
-agy-cliproxyapi-provider connects CLIProxyAPI (CPA) to Google Antigravity through the official `agy` executable. CPA registers the plugin as **`agy-cliproxyapi-provider`** and publishes models under **`agy/`** by default, for example `agy/gemini-4-neon`. The models available to each account come from its own CLI session.
+agy-cliproxyapi-provider connects CLIProxyAPI (CPA) to Google Antigravity through the official `agy` executable. The installed plugin appears as **Antigravity CLI**. CPA publishes bare model IDs by default, for example `gemini-4-neon`. The models available to each account come from its own CLI session.
 
 agy-cliproxyapi-provider sends model requests through ACP. Ordinary requests can reuse a resident process. Client tools use native MCP by default, including large catalogs. Clients approve and execute each action. Optional batching can deliver several independent actions in a single response.
 
@@ -52,7 +52,6 @@ plugins:
     agy-cliproxyapi-provider:
       enabled: true
       binary_path: "agy"
-      model_prefix: "agy"
       workdir: "/absolute/path/to/your/project"
       request_timeout: "30m"
       dangerously_skip_permissions: false
@@ -63,11 +62,11 @@ plugins:
       enforce_limits: false # reject requests with 429 when the model's quota group is exhausted
 ```
 
-3. Start CPA, open **agy-cliproxyapi-provider accounts** in its management panel, and sign in. Use `/v1/models` to see the `agy/` models available to this account. The built-in `agy/default` selects the account's default model.
+3. Start CPA, open **Antigravity CLI accounts** in its management panel, and sign in. Use `/v1/models` to see the models available to this account. Select `default` to use the account's default model.
 
-Use `model_prefix: ""` to publish bare model IDs such as `default`. Set `model_prefix: "agy-relay"` to keep existing client model names when upgrading from `cpa-agy-relay`. Replace the old library and move its entry under `plugins.configs` to the new plugin ID. Existing `agy-relay` credentials and account homes can be reused.
+Leave `model_prefix` blank in the panel or omit it in YAML to publish bare model IDs. Set it to `agy` to keep model IDs such as `agy/default` from v0.12.0. When upgrading from `cpa-agy-relay`, replace the old library and move its entry under `plugins.configs` to the new plugin ID. Set the prefix to `agy-relay` to keep those older model IDs. Existing `agy-relay` credentials and account homes can be reused.
 
-If you previously used the seed plugin, add agy-cliproxyapi-provider under its own config key and use a separate account directory (the panel defaults to `~/.agy-relay-accounts`). Select `agy/<model>` in your client. Start a new chat after switching providers because active MCP calls and conversation signing keys belong to the plugin that created them.
+If you previously used the seed plugin, add agy-cliproxyapi-provider under its own config key and use a separate account directory (the panel defaults to `~/.agy-relay-accounts`). Start a new chat after switching providers because active MCP calls and conversation signing keys belong to the plugin that created them.
 
 ## Example request
 
@@ -78,7 +77,7 @@ curl http://127.0.0.1:8317/v1/chat/completions \
   -H 'Content-Type: application/json' \
   -H 'Authorization: Bearer YOUR_CLIPROXY_API_KEY' \
   -d '{
-    "model": "agy/gemini-3.8-flash-high",
+    "model": "gemini-3.8-flash-high",
     "messages": [
       {"role": "user", "content": "Explain what this repository does in one paragraph."}
     ]
@@ -89,7 +88,7 @@ Streaming works with the normal Chat Completions shape:
 
 ```json
 {
-  "model": "agy/gemini-3.8-flash-high",
+  "model": "gemini-3.8-flash-high",
   "stream": true,
   "stream_options": {"include_usage": true},
   "messages": [{"role": "user", "content": "Write a short Go example."}]
@@ -151,7 +150,7 @@ curl http://127.0.0.1:8317/v1/chat/completions \
   -H 'Content-Type: application/json' \
   -H 'Authorization: Bearer YOUR_CLIPROXY_API_KEY' \
   -d '{
-    "model": "agy/gemini-3.8-flash-high",
+    "model": "gemini-3.8-flash-high",
     "conversation_id": "YOUR_PREVIOUS_CONVERSATION_ID",
     "messages": [
       {"role": "user", "content": "What was the previous answer?"}
@@ -173,7 +172,7 @@ curl http://127.0.0.1:8317/v1/chat/completions \
   -H 'Authorization: Bearer YOUR_CLIPROXY_API_KEY' \
   -H 'X-AGY-Continue-On-Another-Account: true' \
   -d '{
-    "model": "agy/gemini-3.8-flash-high",
+    "model": "gemini-3.8-flash-high",
     "conversation_id": "YOUR_PREVIOUS_CONVERSATION_ID",
     "agy_replay_summary": "We compared two designs and chose the simpler one.",
     "messages": [{"role": "user", "content": "What should I implement first?"}]
@@ -189,8 +188,8 @@ Account-bound IDs are signed by this proxy. Keep its user-config `cpa-agy-relay/
 Reasoning effort can be configured via:
 
 1. **Embedded Model Suffix**: Selecting models like `gemini-4-hydrogen-xhigh`, `gemini-3.8-flash-high`, `gemini-3.8-flash-medium`, or `gemini-3.8-flash-low` automatically splits the last part (`low`, `medium`, `high`, `xhigh`, `max`) into reasoning effort and routes to the clean base model (`gemini-4-hydrogen`, `gemini-3.8-flash`).
-2. **Base Model Selection**: Selecting clean base models directly (e.g. `agy/gemini-4-hydrogen`, `agy/gemini-3.8-flash`, `agy/gpt-oss-120b`) and configuring reasoning effort via UI selectors or request body (`"reasoning_effort": "low" | "medium" | "high" | "xhigh" | "max"`).
-3. **Explicit Overrides**: CLIProxyAPI thinking suffixes such as `agy/gemini-4-hydrogen(xhigh)`, or colon suffixes such as `agy/gemini-4-hydrogen:max`, `agy/gemini-3.8-flash:high`, and `agy/default:xhigh`.
+2. **Base Model Selection**: Selecting clean base models directly (e.g. `gemini-4-hydrogen`, `gemini-3.8-flash`, `gpt-oss-120b`) and configuring reasoning effort via UI selectors or request body (`"reasoning_effort": "low" | "medium" | "high" | "xhigh" | "max"`).
+3. **Explicit Overrides**: CLIProxyAPI thinking suffixes such as `gemini-4-hydrogen(xhigh)`, or colon suffixes such as `gemini-4-hydrogen:max`, `gemini-3.8-flash:high`, and `default:xhigh`.
 4. **Headers & Metadata**: Request headers (`X-AGY-Effort`, `X-Reasoning-Effort`) or metadata fields.
 5. **Intelligent Fallbacks**: If no effort is specified for models requiring an effort flag, sensible defaults (such as `high` for Gemini and `medium` for GPT-OSS) are applied automatically, while models that do not support reasoning effort (such as Claude) use the base model. Requested levels must be supported by the target model.
 
@@ -199,7 +198,7 @@ Reasoning effort can be configured via:
 | Field | Default | Description |
 | --- | --- | --- |
 | `binary_path` | `agy` | Official Antigravity CLI executable or absolute path. |
-| `model_prefix` | `agy` | Single segment before the model name. Use `""` to publish bare IDs. |
+| `model_prefix` | empty | Single segment before the model name. Leave blank to publish bare IDs. |
 | `workdir` | empty | Base directory for media handling and session scoping. ACP processes and sessions use private directories. |
 | `request_timeout` | `30m` | Time budget for an ACP turn or a native MCP tool chain. Use a positive duration. |
 | `dangerously_skip_permissions` | `false` | Legacy setting accepted for compatibility. Forwarded ACP requests always enforce client permissions. |
@@ -249,7 +248,7 @@ Antigravity groups models (for example *Gemini Models* and *Claude and GPT model
 - **Response headers** for the requested model's group when quota data is available include `X-AGY-Limit-Group`, `X-AGY-Limit-Weekly-Remaining`, `X-AGY-Limit-Weekly-Reset`, `X-AGY-Limit-5h-Remaining`, and `X-AGY-Limit-5h-Reset`. CLIProxyAPI forwards them to clients only when `requests.passthrough-headers: true` is set (`passthrough-headers: true` in legacy config files).
 - **CLIProxyAPI quota API** — the plugin implements the `quota_provider` capability (`quota.fetch`), so the host's `/v0/management/quota/*` and `/v0/management/plugins/agy-cliproxyapi-provider/quota` endpoints work for any auth record whose provider is `agy-relay` (they require an `auth_index`).
 
-Each `quota.fetch` requests a fresh report, including on page load. If the check fails, the CPA quota page shows an error. The agy-cliproxyapi-provider accounts page labels any previous values with the last successful check time. In the plugin's management API, check `error` even on HTTP 200. On failure, `fetched_at` stays at the last success and expired windows have `remaining_fraction: null`. With no history, the limits endpoint returns HTTP 502.
+Each `quota.fetch` requests a fresh report, including on page load. If the check fails, the CPA quota page shows an error. The Antigravity CLI accounts page labels any previous values with the last successful check time. In the plugin's management API, check `error` even on HTTP 200. On failure, `fetched_at` stays at the last success and expired windows have `remaining_fraction: null`. With no history, the limits endpoint returns HTTP 502.
 
 Concurrent checks for the same account share one CLI invocation. Chat requests refresh in the background and omit quota headers after a failed check. With `enforce_limits` enabled, a known exhausted window still applies until it resets.
 
@@ -271,12 +270,12 @@ With Docker or Oh My CPA, mount persistent storage for both directories. For exa
 
 #### Adding accounts from the CLIProxyAPI panel
 
-The plugin adds an **agy-cliproxyapi-provider accounts** entry to the management panel's sidebar. It lists every account with its usage limits and lets you add, disable and remove accounts:
+The plugin adds an **Antigravity CLI accounts** entry to the management panel's sidebar. It lists every account with its usage limits and lets you add, disable and remove accounts:
 
 1. Click **Add account**, then copy the Google sign-in URL (for example to open it in another browser profile) or click **Open Google sign-in**, and sign in with the account to add.
 2. Google then shows an authorization code. Copy it and paste it into the panel.
 
-An **agy-cliproxyapi-provider** provider entry also appears on the panel's OAuth login page. It runs the same flow, but the panel's callback box there expects the full `antigravity.google/oauth-callback` URL rather than just the code, so the sidebar page is the easier way.
+An **Antigravity CLI** provider entry also appears on the panel's OAuth login page. It runs the same flow, but the panel's callback box there expects the full `antigravity.google/oauth-callback` URL rather than just the code, so the sidebar page is the easier way.
 
 Behind the scenes the plugin starts the official `agy` sign-in in a new home under `accounts_dir` (default `~/.agy-relay-accounts`) and types the pasted code into it. The tokens are exchanged and stored by `agy` itself; the plugin never sees them. CLIProxyAPI then saves an auth file pointing at the new home. Adding accounts from the panel requires Linux or macOS.
 
@@ -322,7 +321,7 @@ For requests without a native conversation ID, CLIProxyAPI chooses an eligible a
 Things to know:
 
 - New chats follow your routing strategy. [Native resumes](#conversation-resumption) stay with the original account unless your client explicitly replays the chat on another account.
-- **Disable** keeps an auth record out of rotation without removing its sign-in, and retires its account-specific model registration. With no enabled `agy-relay` auth records, no `agy/` models are registered. Disable the plugin to stop serving `agy/` requests entirely.
+- **Disable** keeps an auth record out of rotation without removing its sign-in, and retires its account-specific model registration. Disable the plugin to stop serving its models entirely.
 - **Remove** deletes the auth file but keeps the signed-in agy home. The plugin writes a `.cpa-agy-relay-auth-file-issued` marker inside each issued account home so `accounts_dir` will not recreate a panel-deleted auth file on restart or reload (remove the marker file if you want `accounts_dir` to re-import it).
 - The plugin discovers models through each enabled account’s ACP session and falls back to `agy models` if ACP discovery fails.
 - Each home has its own agy settings, MCP servers and plugins. The `workdir` is shared.

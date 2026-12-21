@@ -2,13 +2,13 @@
 
 [English](README.md) · 简体中文
 
-用自己的 Google 账号登录 Antigravity，然后在接入 CPA 的客户端里选择 `agy/` 模型。第一次使用，只需在面板里完成三步：**安装插件 → 指定 `agy` 程序 → 登录 Google**。
+用自己的 Google 账号登录 Antigravity，然后在接入 CPA 的客户端里选择插件提供的模型。第一次使用，只需在面板里完成三步：**安装插件 → 指定 `agy` 程序 → 登录 Google**。
 
 **开始前**，请在运行 CPA 的机器或容器中单独安装 Google 官方的 Antigravity CLI（`agy`），并使用支持动态库插件的 CPA v8。账号页支持从 agy 1.1.11 起查询额度。以下账号登录步骤适用于 Linux 和 macOS。如果 CPA 运行在 Windows 上，请参阅[手动添加账号](docs/reference.zh-CN.md#手动添加账号)。[Google 官方 CLI 安装入口](https://antigravity.google/product/antigravity-cli)
 
 ## 1. 在 CPA 安装 agy-cliproxyapi-provider
 
-**首次上架需要官方商店合并收录 PR。** GitHub Releases 仅提供 Linux amd64 安装包，其他平台可按下方步骤源码构建。截图使用的是改名前的界面。已经能在「已安装」里看到 agy-cliproxyapi-provider 的用户可直接跳到第 2 步。[官方插件目录](https://github.com/router-for-me/CLIProxyAPI-Plugins-Store/blob/main/registry.json) · [项目 Releases](https://github.com/careerisx/agy-cliproxyapi-provider/releases)
+**首次上架需要官方商店合并收录 PR。** GitHub Releases 仅提供 Linux amd64 安装包，其他平台可按下方步骤源码构建。截图使用的是改名前的界面。已经能在「已安装」里看到 Antigravity CLI 的用户可直接跳到第 2 步。[官方插件目录](https://github.com/router-for-me/CLIProxyAPI-Plugins-Store/blob/main/registry.json) · [项目 Releases](https://github.com/careerisx/agy-cliproxyapi-provider/releases)
 
 打开 CPA 管理面板，在侧栏点 **插件 → 商店**，搜索 `agy-cliproxyapi-provider`。核对插件 ID `agy-cliproxyapi-provider` 和仓库 `careerisx/agy-cliproxyapi-provider`，点右侧 **安装**。CPA 如弹出第三方插件确认框，按提示输入仓库名并确认。
 
@@ -25,7 +25,7 @@ cd agy-cliproxyapi-provider
 make build
 ```
 
-把生成的 `agy-cliproxyapi-provider.so`（Linux）、`agy-cliproxyapi-provider.dylib`（macOS）或 `agy-cliproxyapi-provider.dll`（Windows）复制到 CPA 的插件目录，默认是 `plugins/`。Docker 部署请复制到挂载给容器的插件目录。重启 CPA，回到 **插件 → 已安装**，找到并启用 agy-cliproxyapi-provider。
+把生成的 `agy-cliproxyapi-provider.so`（Linux）、`agy-cliproxyapi-provider.dylib`（macOS）或 `agy-cliproxyapi-provider.dll`（Windows）复制到 CPA 的插件目录，默认是 `plugins/`。Docker 部署请复制到挂载给容器的插件目录。重启 CPA，回到 **插件 → 已安装**，找到并启用 Antigravity CLI。
 
 如果页面显示插件系统已停用，在 **配置面板 → 源码** 中把 `plugins` 下的 `enabled` 设为 `true` 并保存。Linux 的 `no-plugin` 构建需要先换成支持动态库插件的 CPA。
 
@@ -35,7 +35,7 @@ make build
 
 ## 2. 在「已安装」里指定 `agy`
 
-打开 **插件 → 已安装**，找到 **agy-cliproxyapi-provider**，打开右侧启用开关，然后点同一行的**齿轮（编辑配置）**。
+打开 **插件 → 已安装**，找到 **Antigravity CLI**，打开右侧启用开关，然后点同一行的**齿轮（编辑配置）**。
 
 ![CPA 已安装插件列表，蓝框标出插件的编辑配置齿轮](docs/images/zh-edit-plugin.png)
 
@@ -51,15 +51,15 @@ make build
 
 使用同一站点的 CPA 管理面板，并在登录面板时勾选 **记住密码**，这样插件账号页才能读取管理登录信息。
 
-1. 在左侧打开 **agy-cliproxyapi-provider accounts**，点 **添加账号**。
+1. 在左侧打开 **Antigravity CLI accounts**，点 **添加账号**。
 2. 点 **打开 Google 登录页**，选择要接入的 Google 账号。要用另一个浏览器登录，也可以点 **复制链接**。
 3. 复制 Google 显示的**授权码**，回到账号页，粘贴到 **授权码或回调地址**，点 **添加**。
 
 ![账号页中的 Google 登录按钮、授权码输入框和添加按钮，图中使用示例登录链接](docs/images/zh-google-login.png)
 
-**看到账号出现在列表里并显示「已启用」，就可以用了。** 客户端继续使用原来的 CPA 地址和 API 密钥，模型选 `agy/default` 即可发出第一条消息。要选具体型号，刷新客户端的模型列表，或查看 CPA 的 `/v1/models`，选择该账号提供的 `agy/` 模型。
+**看到账号出现在列表里并显示「已启用」，就可以用了。** 客户端继续使用原来的 CPA 地址和 API 密钥，模型选 `default` 即可发出第一条消息。要选具体型号，刷新客户端的模型列表，或查看 CPA 的 `/v1/models`。
 
-省略 `model_prefix` 时使用 `agy`。如需直接使用模型名，可在插件配置中设置 `model_prefix: ""`，此时默认模型的 ID 为 `default`。
+模型默认没有前缀。已设置前缀时，在面板里清空 `model_prefix` 并保存即可恢复无前缀。需要沿用 v0.12.0 的 `agy/default` 时，把 `model_prefix` 填为 `agy`。
 
 ## 更多用法
 

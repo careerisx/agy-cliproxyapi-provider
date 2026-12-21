@@ -14,7 +14,7 @@ import (
 
 const (
 	schemaVersion     = 6
-	pluginDisplayName = agy.PluginID
+	pluginDisplayName = "Antigravity CLI"
 )
 
 //go:embed assets/agy-relay.svg
@@ -433,7 +433,7 @@ func pluginConfigFields() []configField {
 		},
 		{
 			Name: "model_prefix", Type: "string", Default: defaults.ModelPrefix,
-			Description: "Prefix for published model IDs. Set an empty value to publish bare model IDs.",
+			Description: "Prefix for published model IDs. Leave blank to use bare model IDs.",
 		},
 		{
 			Name: "workdir", Type: "string", Default: defaults.Workdir,
