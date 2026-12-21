@@ -209,7 +209,7 @@ Reasoning effort can be configured via:
 | `mcp_batch` | `false` | Offer up to eight independent actions per MCP request if the client explicitly sets `parallel_tool_calls: true`. |
 | `mcp_result_timeout` | `5m` | Maximum wait for one native client result or a whole batch, capped by the remaining `request_timeout`. Accepts positive durations such as `180s`. |
 | `conv_debug_file` | empty | Optional JSONL log file path for troubleshooting ACP session lookup/store fingerprints (contains message excerpts; enable only during short debugging sessions). |
-| `accounts_dir` | empty | Directory holding one agy home per account. Accounts added from the panel go here (`~/.agy-relay-accounts` when empty). See [Multiple accounts](#multiple-accounts). |
+| `accounts_dir` | empty | Holds one agy home per account. Panel logins default to `~/.agy-relay-accounts`. Keep this directory outside CPA's `auth-dir`. See [Multiple accounts](#multiple-accounts). |
 
 With a nonzero `max_prompt_bytes`, accepted text larger than 112 KiB is split at UTF-8 boundaries. The plugin sends each part to the same agy session. It cancels generation for each intermediate part and waits for the prompt to finish. Only the final part carries media and streams the answer. The text budget includes any client tool definitions sent in that prompt.
 
@@ -258,6 +258,10 @@ Native MCP also waits for a successful `tools/list` reply before starting stream
 ### Multiple accounts
 
 agy keeps its login, settings and conversations in `$HOME/.gemini/antigravity-cli`. To use several Antigravity accounts, give each its own home directory. The plugin runs `agy` with `HOME` (and `USERPROFILE` on Windows) set to the home of the account CLIProxyAPI selected.
+
+**Keep `accounts_dir` outside CPA's `auth-dir`.** Using the same directory or a subdirectory lets CPA's recursive JSON scan pick up internal agy files. The OAuth panel may then show extra accounts marked `module` or `Unknown`. AgyRelay logs a warning when it detects this layout and leaves the files in place.
+
+With Docker or Oh My CPA, mount persistent storage for both directories. For example, use `/data/auth` for `auth-dir` and `/data/agy-accounts` for `accounts_dir` on the same volume. To move existing accounts, stop CPA, move the agy account homes, update `accounts_dir` and the `home` field in each affected `agy-relay-*.json` file under `auth-dir`, then restart CPA.
 
 #### Adding accounts from the CLIProxyAPI panel
 

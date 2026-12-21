@@ -166,7 +166,7 @@ plugins:
 | `max_prompt_action` | `split` | `split` 接受长提示词，`error` 对超过字节上限的请求返回 HTTP 413。上限非零时，两者都会对超过 112 KiB 的已接受文本分段。 |
 | `stream_keepalive_interval` | `15s` | `agy` 开始处理一轮请求后，等待期间按此间隔发送内容为 `""` 的流式增量，避免客户端或反向代理空闲超时。最短 `15s`，`0s` 关闭。 |
 | `conv_debug_file` | 空 | 记录 ACP 会话指纹查找与保存过程的 JSONL 文件路径。日志含消息片段，建议只在短时排障时开启。 |
-| `accounts_dir` | 空 | 每个账号各占一个子目录。在面板添加账号时，留空会使用 `~/.agy-relay-accounts`。详见[多账号管理](#多账号管理)。 |
+| `accounts_dir` | 空 | 每个账号各占一个子目录。面板添加账号时默认使用 `~/.agy-relay-accounts`。请放在 CPA 的 `auth-dir` 之外。详见[多账号管理](#多账号管理)。 |
 
 ### ACP 如何发送长提示词
 
@@ -215,6 +215,10 @@ CPA 额度页加载和手动刷新都会调用 `quota.fetch`。插件每次都�
 ## 多账号管理
 
 `agy` 把登录状态、设置和会话保存在 `$HOME/.gemini/antigravity-cli` 中。多个账号需要各自独立的主目录。CPA 选定账号后，插件使用该账号的 `HOME` 启动 `agy`。Windows 上还会设置 `USERPROFILE`。
+
+**不要将 `accounts_dir` 设为 CPA 的 `auth-dir` 或其子目录。** CPA 会递归扫描其中的 JSON 文件，可能把 `agy` 的内部文件识别为 OAuth 账号，导致面板多出 `module` 或 `Unknown` 条目。AgyRelay 检测到目录冲突时只记录警告，不会自动移动文件。
+
+使用 Docker 或 Oh My CPA 时，两个目录可以共用一个持久化卷。例如，将 `auth-dir` 设为 `/data/auth`，将 `accounts_dir` 设为 `/data/agy-accounts`。迁移已有账号时，先停止 CPA，移动各个 `agy` 账号主目录，修改 `accounts_dir`，并更新 `auth-dir` 下对应 `agy-relay-*.json` 文件中的 `home` 路径，再启动 CPA。
 
 ### 在管理面板中添加账号
 
