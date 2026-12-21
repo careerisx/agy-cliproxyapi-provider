@@ -155,7 +155,7 @@ func TestMCPFullCatalogBudgetBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	encoded, err := json.Marshal(c.tools)
+	encoded, err := json.Marshal(c.listedTools())
 	if err != nil {
 		t.Fatal(err)
 	}

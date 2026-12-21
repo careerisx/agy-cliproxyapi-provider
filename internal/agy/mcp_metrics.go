@@ -25,6 +25,7 @@ type mcpTrace struct {
 	written                          *atomic.Pointer[time.Time]
 	state                            mcpUsageState
 	denied                           int64
+	results                          mcpResultStats
 }
 
 func (r agyResult) measurements(now time.Time) []UsageMeasurement {
@@ -47,6 +48,18 @@ func (r agyResult) measurements(now time.Time) []UsageMeasurement {
 	}
 	if m.denied > 0 {
 		values = append(values, UsageMeasurement{"mcp.builtin_denied", m.denied, "calls"})
+	}
+	for _, measurement := range []UsageMeasurement{
+		{"mcp.result_bytes", m.results.bytes, "bytes"},
+		{"mcp.result_paged", m.results.paged, "results"},
+		{"mcp.result_truncated", m.results.truncated, "results"},
+		{"mcp.result_evicted", m.results.evicted, "results"},
+		{"mcp.result_page_reads", m.results.reads, "calls"},
+		{"mcp.result_page_errors", m.results.misses, "calls"},
+	} {
+		if measurement.Value > 0 {
+			values = append(values, measurement)
+		}
 	}
 	if m.start.IsZero() || m.planned.IsZero() || m.arrived.IsZero() {
 		return values

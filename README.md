@@ -376,16 +376,16 @@ AGY 1.5.31 delivered ordinary MCP calls one at a time even with `parallel_tool_c
 
 ```sh
 make mcp-relay
-AGY_MCP_PROBE_BIN="$(command -v agy)" go test -tags 'mcp_embed mcp_probe' -run '^TestMCPBatchDelivery$' -count=1 -v -timeout 60s ./internal/agy
+AGY_MCP_PROBE_BIN="$(command -v agy)" go test -tags 'mcp_embed mcp_probe' -run '^TestMCP(Batch|Page)Delivery$' -count=1 -v -timeout 90s ./internal/agy
 ```
 
 ### Large catalogs and optional batches
 
-After applying `tool_choice` and client tool discovery, AgyRelay measures the serialized native list against a 54,000-byte budget. Each tier uses the same private MCP bridge.
+After applying `tool_choice` and client tool discovery, AgyRelay measures the serialized native list, including the local result reader, against a 54,000-byte budget. Each tier uses the same private MCP bridge.
 
 1. **Full** keeps the original definitions in MCP.
 2. **Compact** moves top-level descriptions to a reference map in context. Names and parameter schemas stay in MCP.
-3. **Wrapped** supplies the full catalog in context and exposes a single native entry point. This is `relay_call` for single actions or `relay_batch` when batching is enabled. Both validate each name and argument object against the filtered original catalog before returning any calls. External schema references are disabled.
+3. **Wrapped** supplies the full catalog in context and exposes a single entry point for client actions. This is `relay_call` for single actions or `relay_batch` when batching is enabled. Both validate each name and argument object against the filtered original catalog before returning any calls. External schema references are disabled.
 
 Enable `mcp_batch: true` under `plugins.configs.cpa-agy-relay`. The client must explicitly enable parallel calls and leave tool selection open. A forced tool remains a single call. In the full and compact tiers, the additional `relay_batch` function is omitted on a name collision or budget overflow. The wrapped tier uses a unique name on collision. Requests that depend on earlier results and tool discovery must run separately. The model chooses when to batch. Serial calls can still produce zero-usage continuations.
 
@@ -403,6 +403,12 @@ AGY_LIVE_CANARY=1 go test -tags 'mcp_embed integration' -run '^TestMCPUpstreamCa
 When agy calls a tool, CPA returns a client tool call with a unique ID. Send the result with that ID through the usual Responses or Chat Completions API. The client executes the tool under its own permissions. The server keeps the original agy prompt open for the result. A chain can call several tools in succession. Each handoff waits up to `mcp_result_timeout` (default 5 minutes) for approval, execution and any client context compaction. The entire chain stays within `request_timeout`. Up to four chains can be live at once.
 
 If compaction drops the original call ID, a summary cannot resume that pending call. The relay never guesses which pending action a summary describes. Expired and already answered calls return HTTP 409. A changed tool catalog can be replayed from the supplied transcript. When the answer finishes, the dedicated process exits. A new tool-enabled user turn pays its startup cost again.
+
+### Large tool results
+
+AGY 1.5.31 replaces text over 10,240 bytes with a preview and a server file path. Native MCP checks the joined UTF-8 text of each response, including separators and batch labels, before that happens. Larger responses get a head and tail preview plus a random result ID. The model can request missing ranges from `relay_read_result` with `result_id`, byte `offset` and an optional `limit` of 4 to 8,192 bytes. Follow `next_offset` until `eof=true`. Media stays separate. The reader uses a different name on collision and cannot execute a client tool, open files, or satisfy a required client call.
+
+Each live bridge holds up to 8 MiB of result text in memory. IDs expire after five minutes or at turn end. New entries evict the oldest first. A single result above the cap gets an explicit truncation notice and no reader ID. CPA receives `mcp.result_bytes`, `mcp.result_paged`, `mcp.result_truncated`, `mcp.result_evicted`, `mcp.result_page_reads` and `mcp.result_page_errors` when nonzero. The first counts text bytes, the next three count results and the last two count local reads. Page reads stay inside the MCP bridge.
 
 Run `make test` for the relay and two-request round-trip tests.
 

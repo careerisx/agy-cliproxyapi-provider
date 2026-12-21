@@ -136,6 +136,7 @@ func (t *mcpTurn) next(ctx context.Context, trace *mcpTrace, messages []chatMess
 			unknown := t.usage.unknownReasoning || t.usage.state == usagePending && usage.TotalTokens == 0
 			trace.state = t.usage.state
 			trace.denied = t.bridge.denied.Swap(0)
+			t.bridge.pages.collect(&trace.results)
 			t.pending.Store(trace.state == usagePending)
 			if err := ctx.Err(); err != nil {
 				t.cancel()
@@ -156,6 +157,7 @@ func (t *mcpTurn) next(ctx context.Context, trace *mcpTrace, messages []chatMess
 			t.usage.finish(&result)
 			trace.state = t.usage.state
 			trace.denied = t.bridge.denied.Swap(0)
+			t.bridge.pages.collect(&trace.results)
 			result.trace = trace
 			if trace.state == usagePending && t.err == nil {
 				log.Printf("cpa-agy-relay: MCP final response has no confirmed new usage")
@@ -253,7 +255,7 @@ func (p *acpPlan) executeNativeMCP(
 		if err != nil {
 			return agyResult{}, err
 		}
-		content, err := w.resultContent(p.resumeNative)
+		content, index, err := w.resultContent(p.resumeNative)
 		if err != nil {
 			return agyResult{}, err
 		}
@@ -269,6 +271,11 @@ func (p *acpPlan) executeNativeMCP(
 		}
 		trace.resumed = time.Now()
 		trace.written = &w.call.written
+		// Only the winner of claim may publish pages for this invocation.
+		content, trace.results = w.turn.bridge.pages.prepare(content, w.turn.bridge.catalog.reader)
+		if index != "" && trace.results.bytes > mcpInlineBytes {
+			content[0]["text"] = index + content[0]["text"].(string)
+		}
 		w.call.answer <- content
 		return w.turn.next(ctx, trace, chat.Messages, chat.requiredTool, onText)
 	}
@@ -367,6 +374,7 @@ func (t *mcpTurn) run(cfg Config, opts agyOptions, blocks []acpPromptBlock, cata
 		return agyResult{}, err
 	}
 	defer os.RemoveAll(bridge.dir)
+	defer bridge.pages.close()
 	c, err := startACP(ctx, cfg, "", bridge)
 	if err != nil {
 		return agyResult{}, err
@@ -419,6 +427,7 @@ func (t *mcpTurn) run(cfg Config, opts agyOptions, blocks []acpPromptBlock, cata
 	close(ready)
 	if !c.supportsTurnUsage {
 		t.usage = startMCPUsage(cfg.AccountHome, sid, opts.ConversationID != "")
+		t.usage.reader = catalog.reader
 	}
 	blocks, err = prepareACPText(t.ctx, c, sid, blocks, cfg)
 	if err != nil {
