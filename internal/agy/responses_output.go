@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/longafterx/cpa-agy-relay/internal/toolcall"
+	"github.com/careerisx/agy-cliproxyapi-provider/internal/toolcall"
 )
 
 type responseObject = map[string]any

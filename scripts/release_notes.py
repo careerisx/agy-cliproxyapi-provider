@@ -38,7 +38,7 @@ def evidence(base, head, title):
     }
 
 
-SYSTEM = """Pick the most important 1–4 distinct commit changes for AgyRelay users.
+SYSTEM = """Pick the most important 1–4 distinct commit changes for agy-cliproxyapi-provider users.
 Start with feat, fix and BREAKING CHANGE commit messages. Cover those before refactors.
 For each one, first copy a short supporting phrase from the commit subject or body.
 Use the changelog and sample diff only to clarify that change. If the commit message is

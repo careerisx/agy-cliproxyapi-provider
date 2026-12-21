@@ -1,12 +1,12 @@
 # Security Policy & Execution Sandboxing
 
-`cpa-agy-relay` is designed with strict security and process isolation standards for execution within the CLIProxyAPI host environment.
+`agy-cliproxyapi-provider` is designed with strict security and process isolation standards for execution within the CLIProxyAPI host environment.
 
 ---
 
 ## 1. Architectural Purpose
 
-`cpa-agy-relay` deliberately operates as an external CLI runner for Google's official Antigravity CLI (`agy`).
+`agy-cliproxyapi-provider` deliberately operates as an external CLI runner for Google's official Antigravity CLI (`agy`).
 
 **Why this architecture is chosen:**
 - **Zero Token Extraction**: The plugin strictly avoids reading, persisting, exporting, or managing Antigravity OAuth tokens, refresh tokens, or session credentials.
@@ -17,7 +17,7 @@
 
 ## 2. Process Lifecycle & Orphan Prevention
 
-Spawning host processes requires rigorous lifecycle management to prevent process leaks and zombie processes. `cpa-agy-relay` enforces the following guarantees:
+Spawning host processes requires rigorous lifecycle management to prevent process leaks and zombie processes. `agy-cliproxyapi-provider` enforces the following guarantees:
 
 - **Dedicated Process Groups**: Every spawned `agy` execution is assigned to its own dedicated process group (`Setpgid: true` on POSIX/Unix systems; `CREATE_NEW_PROCESS_GROUP` on Windows).
 - **ACP turn cancellation**: A timeout or rejected stream update cancels the active turn. A resident agy process can serve additional sessions until the plugin retires it.
@@ -57,4 +57,4 @@ To prevent command injection, binary substitution, or PATH manipulation attacks:
 
 ## Reporting Vulnerabilities
 
-If you discover a potential security issue in this plugin, please report it via private GitHub Security Advisories on [longafterx/cpa-agy-relay](https://github.com/longafterx/cpa-agy-relay/security/advisories/new) or by opening an issue on the repository.
+If you discover a potential security issue in this plugin, please report it via private GitHub Security Advisories on [careerisx/agy-cliproxyapi-provider](https://github.com/careerisx/agy-cliproxyapi-provider/security/advisories/new) or by opening an issue on the repository.

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/longafterx/cpa-agy-relay/internal/agy"
-	"github.com/longafterx/cpa-agy-relay/internal/plugin"
+	"github.com/careerisx/agy-cliproxyapi-provider/internal/agy"
+	"github.com/careerisx/agy-cliproxyapi-provider/internal/plugin"
 )
 
 func dispatch(method string, body []byte) ([]byte, error) {
@@ -62,7 +62,7 @@ func forAuth(t *testing.T, authID, home string) ([]string, error) {
 	}
 	var ids []string
 	for _, m := range env.Result.Models {
-		if m.ID != "agy-relay/default" {
+		if m.ID != "agy/default" {
 			ids = append(ids, m.ID)
 		}
 	}
@@ -85,13 +85,13 @@ func TestModelForAuthReturnsEachAccountsOwnModels(t *testing.T) {
 	env.AuthFile(t, "a.json", `{"type":"agy-relay","home":"`+a+`"}`)
 	env.AuthFile(t, "b.json", `{"type":"agy-relay","home":"`+b+`"}`)
 
-	if got, want := mustForAuth(t, "a", a), []string{"agy-relay/model-a", "agy-relay/shared"}; !reflect.DeepEqual(got, want) {
+	if got, want := mustForAuth(t, "a", a), []string{"agy/model-a", "agy/shared"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("account a: %v, want %v", got, want)
 	}
-	if got, want := mustForAuth(t, "b", b), []string{"agy-relay/model-b", "agy-relay/shared"}; !reflect.DeepEqual(got, want) {
+	if got, want := mustForAuth(t, "b", b), []string{"agy/model-b", "agy/shared"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("account b: %v, want %v", got, want)
 	}
-	if got, want := mustForAuth(t, "a", a), []string{"agy-relay/model-a", "agy-relay/shared"}; !reflect.DeepEqual(got, want) {
+	if got, want := mustForAuth(t, "a", a), []string{"agy/model-a", "agy/shared"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("account a again after b: %v, want %v", got, want)
 	}
 }
@@ -101,11 +101,11 @@ func TestModelForAuthFollowsAccountSwitchOfOneAuthID(t *testing.T) {
 	a := env.Account(t, "acct-a", true)
 	b := env.Account(t, "acct-b", true)
 	env.AuthFile(t, "active.json", `{"type":"agy-relay","home":"`+a+`"}`)
-	if got := mustForAuth(t, "active", a); !reflect.DeepEqual(got, []string{"agy-relay/model-a", "agy-relay/shared"}) {
+	if got := mustForAuth(t, "active", a); !reflect.DeepEqual(got, []string{"agy/model-a", "agy/shared"}) {
 		t.Fatalf("before switch: %v", got)
 	}
 	env.AuthFile(t, "active.json", `{"type":"agy-relay","home":"`+b+`"}`)
-	if got := mustForAuth(t, "active", b); !reflect.DeepEqual(got, []string{"agy-relay/model-b", "agy-relay/shared"}) {
+	if got := mustForAuth(t, "active", b); !reflect.DeepEqual(got, []string{"agy/model-b", "agy/shared"}) {
 		t.Fatalf("after switch: %v", got)
 	}
 }
@@ -115,7 +115,7 @@ func TestModelForAuthWithoutHomeUsesProcessHome(t *testing.T) {
 	env.AuthFile(t, "legacy.json", `{"type":"agy-relay"}`)
 	request := `{"AuthID":"legacy","AuthProvider":"agy-relay","Metadata":{"type":"agy-relay"}}`
 	raw, err := dispatch("model.for_auth", []byte(request))
-	if err != nil || !strings.Contains(string(raw), "agy-relay/model-process") {
+	if err != nil || !strings.Contains(string(raw), "agy/model-process") {
 		t.Fatalf("unexpected answer %s, %v", raw, err)
 	}
 }
@@ -147,7 +147,7 @@ func TestModelStaticAndRegisterNeverRunDiscovery(t *testing.T) {
 	env.AuthFile(t, "a.json", `{"type":"agy-relay","home":"`+a+`"}`)
 	for _, method := range []string{"model.static", "model.register"} {
 		raw, err := dispatch(method, nil)
-		if err != nil || !strings.Contains(string(raw), "agy-relay/default") {
+		if err != nil || !strings.Contains(string(raw), "agy/default") {
 			t.Fatalf("%s: %s, %v", method, raw, err)
 		}
 	}
@@ -156,14 +156,14 @@ func TestModelStaticAndRegisterNeverRunDiscovery(t *testing.T) {
 	}
 	mustForAuth(t, "a", a)
 	raw, _ := dispatch("model.static", nil)
-	if !strings.Contains(string(raw), "agy-relay/model-a") {
+	if !strings.Contains(string(raw), "agy/model-a") {
 		t.Fatalf("static does not serve the cached catalog: %s", raw)
 	}
 }
 
 func TestCountTokensNeverRunsDiscovery(t *testing.T) {
 	env := agy.NewDiscoveryFixture(t)
-	body := []byte(`{"AuthID":"a","Model":"agy-relay/model-a","Payload":"` + base64.StdEncoding.EncodeToString([]byte(`{"input":[{"role":"user","content":"hi"}]}`)) + `"}`)
+	body := []byte(`{"AuthID":"a","Model":"agy/model-a","Payload":"` + base64.StdEncoding.EncodeToString([]byte(`{"input":[{"role":"user","content":"hi"}]}`)) + `"}`)
 	if _, err := dispatch("executor.count_tokens", body); err != nil {
 		t.Fatal(err)
 	}

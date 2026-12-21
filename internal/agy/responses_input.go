@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/longafterx/cpa-agy-relay/internal/toolcall"
+	"github.com/careerisx/agy-cliproxyapi-provider/internal/toolcall"
 	"github.com/santhosh-tekuri/jsonschema/v5"
 )
 
@@ -59,7 +59,7 @@ func (r Request) readTurn() (turnRequest, error) {
 	}
 	turn, err := decodeResponses(r.Payload)
 	if err == nil && r.SourceFormat == "codex" && len(r.OriginalRequest) > 0 {
-		// CPA translates standard fields. Preserve AgyRelay's conversation extensions too.
+		// CPA translates standard fields. Preserve agy-cliproxyapi-provider's conversation extensions too.
 		var original struct {
 			conversationFields
 			ReplaySummary string `json:"agy_replay_summary"`
@@ -89,7 +89,7 @@ func decodeResponses(raw []byte) (turnRequest, error) {
 		return t, inputError("unsupported agy reasoning.effort: " + w.Reasoning.Effort)
 	}
 	if w.Previous != "" {
-		return t, inputError("previous_response_id requires stored Responses; send input history or an AgyRelay conversation_id")
+		return t, inputError("previous_response_id requires stored Responses; send input history or an agy-cliproxyapi-provider conversation_id")
 	}
 	t = turnRequest{Model: w.Model, metadata: w.Metadata, Instructions: w.Instructions, ReasoningEffort: w.Reasoning.Effort,
 		conversationFields: w.conversationFields, ReplaySummary: w.Summary, ToolChoice: w.Choice,

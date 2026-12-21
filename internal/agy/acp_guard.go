@@ -25,7 +25,7 @@ func toolGuard(native bool) []byte {
 }
 
 func guardedWorkdir(native bool) (string, error) {
-	dir, err := os.MkdirTemp("", "cpa-agy-relay-acp-*")
+	dir, err := os.MkdirTemp("", "agy-cliproxyapi-provider-acp-*")
 	if err != nil {
 		return "", err
 	}

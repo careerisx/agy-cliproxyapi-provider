@@ -58,7 +58,7 @@ func conversationKey() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	dir := filepath.Join(base, PluginID)
+	dir := filepath.Join(base, stateDirectoryName)
 	path := filepath.Join(dir, "conversation.key")
 	readKey := func() ([]byte, error) {
 		key, err := os.ReadFile(path)

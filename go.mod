@@ -1,4 +1,4 @@
-module github.com/longafterx/cpa-agy-relay
+module github.com/careerisx/agy-cliproxyapi-provider
 
 go 1.23.0
 

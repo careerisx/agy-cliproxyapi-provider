@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/longafterx/cpa-agy-relay/internal/agy"
+	"github.com/careerisx/agy-cliproxyapi-provider/internal/agy"
 )
 
 // fakeAgyLogin mimics agy's sign-in screen: pick a login method, open $BROWSER, read the code.
@@ -172,7 +172,7 @@ func TestAccountsManagementRoutes(t *testing.T) {
 		t.Fatalf("account card missing last successful check or refresh failure: %+v", accounts)
 	}
 
-	page := handleManagement(managementRequest{Method: "GET", Path: "/v0/resource/plugins/cpa-agy-relay/accounts"})
+	page := handleManagement(managementRequest{Method: "GET", Path: "/v0/resource/plugins/agy-cliproxyapi-provider/accounts"})
 	if page.StatusCode != http.StatusOK || !strings.HasPrefix(page.Headers.Get("Content-Type"), "text/html") {
 		t.Fatalf("page status=%d headers=%v", page.StatusCode, page.Headers)
 	}
@@ -182,7 +182,7 @@ func TestAccountsManagementRoutes(t *testing.T) {
 		}
 	}
 	// Account data must never be reachable through the unauthenticated resource prefix.
-	if resp := handleManagement(managementRequest{Method: "GET", Path: "/v0/resource/plugins/cpa-agy-relay/agy-relay/accounts"}); resp.StatusCode != http.StatusNotFound {
+	if resp := handleManagement(managementRequest{Method: "GET", Path: "/v0/resource/plugins/agy-cliproxyapi-provider/agy-relay/accounts"}); resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("resource prefix leaked account data: status %d", resp.StatusCode)
 	}
 }

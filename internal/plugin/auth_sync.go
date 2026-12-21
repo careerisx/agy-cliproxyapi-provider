@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/longafterx/cpa-agy-relay/internal/agy"
+	"github.com/careerisx/agy-cliproxyapi-provider/internal/agy"
 )
 
 const accountFilePrefix = agy.ProviderID + "-"
@@ -126,7 +126,7 @@ func writeAgyAuthFile(path, email, home string) bool {
 
 // authFileIssuedMarker sits in an account home once an auth file was created for it, so an auth
 // file deleted in the panel stays deleted instead of being recreated from the signed-in home.
-const authFileIssuedMarker = "." + agy.PluginID + "-auth-file-issued"
+const authFileIssuedMarker = ".cpa-agy-relay-auth-file-issued"
 
 func markAuthFileIssued(home string) error {
 	marker := filepath.Join(home, authFileIssuedMarker)

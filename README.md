@@ -1,25 +1,25 @@
-# AgyRelay
+# agy-cliproxyapi-provider
 
 English · [简体中文](README.zh-CN.md)
 
-AgyRelay connects CLIProxyAPI (CPA) to Google Antigravity through the official `agy` executable. CPA registers the plugin as **`cpa-agy-relay`** and publishes models under **`agy-relay/`**, for example `agy-relay/gemini-4-neon`. The models available to each account come from its own CLI session.
+agy-cliproxyapi-provider connects CLIProxyAPI (CPA) to Google Antigravity through the official `agy` executable. CPA registers the plugin as **`agy-cliproxyapi-provider`** and publishes models under **`agy/`** by default, for example `agy/gemini-4-neon`. The models available to each account come from its own CLI session.
 
-AgyRelay sends model requests through ACP. Ordinary requests can reuse a resident process. Client tools use native MCP by default, including large catalogs. Clients approve and execute each action. Optional batching can deliver several independent actions in a single response.
+agy-cliproxyapi-provider sends model requests through ACP. Ordinary requests can reuse a resident process. Client tools use native MCP by default, including large catalogs. Clients approve and execute each action. Optional batching can deliver several independent actions in a single response.
 
-CPA forwards `/v1/responses` requests to AgyRelay in OpenAI Responses format. Its built-in translators also let Chat Completions, Claude Messages and Gemini clients use the same executor. Each enabled `agy-relay` credential provides access to its signed-in account home. The official CLI handles Google sign-in and upstream requests.
+CPA forwards `/v1/responses` requests to agy-cliproxyapi-provider in OpenAI Responses format. Its built-in translators also let Chat Completions, Claude Messages and Gemini clients use the same executor. Each enabled `agy-relay` credential provides access to its signed-in account home. The official CLI handles Google sign-in and upstream requests.
 
 The executor advertises CPA’s `responses` and `codex` format names for the same Responses codec. It accepts ordered input items, assistant phases, instructions, client function and custom tools, namespaces and client-executed tool search. Send tool results with the original `call_id`. Streams end with `response.completed` on success and `response.incomplete` when agy reports its token limit.
 
-Use full input history or the signed `conversation_id` to continue. AgyRelay supports foreground, stateless generation. Codex may include OpenAI-hosted `web_search` with every request. AgyRelay skips this optional declaration and keeps the client tools available. A request that requires hosted search returns HTTP 400. Stored Responses (`previous_response_id`), opaque reasoning replay and hosted `file_search` also return a request error. JSON output constraints are passed to agy and checked locally. For a requested output-token cap, the relay prompts agy and checks the returned usage. These constraints can delay streamed text until the turn finishes.
+Use full input history or the signed `conversation_id` to continue. agy-cliproxyapi-provider supports foreground, stateless generation. Codex may include OpenAI-hosted `web_search` with every request. agy-cliproxyapi-provider skips this optional declaration and keeps the client tools available. A request that requires hosted search returns HTTP 400. Stored Responses (`previous_response_id`), opaque reasoning replay and hosted `file_search` also return a request error. JSON output constraints are passed to agy and checked locally. For a requested output-token cap, the relay prompts agy and checks the returned usage. These constraints can delay streamed text until the turn finishes.
 
-AgyRelay is an independently maintained derivative of [CLIProxy Antigravity](https://github.com/adeebahmad01/cliproxy-antigravity). It retains the upstream Git history, MIT license and third-party notices.
+agy-cliproxyapi-provider is an independently maintained derivative of [CLIProxy Antigravity](https://github.com/adeebahmad01/cliproxy-antigravity). It retains the upstream Git history, MIT license and third-party notices.
 
 ## Requirements & Platform Support
 
 - CLIProxyAPI v8 with dynamic-library plugin support (tested against v8.0.72)
 - The official Antigravity CLI installed and available as `agy` (or `agy.exe` on Windows), or configured via `binary_path`
 - An authenticated Antigravity CLI session (`agy` should work normally before using the plugin)
-- Go 1.23 or later, Make and a C compiler for source builds. Release targets include Linux, macOS and Windows on both amd64 and arm64.
+- GitHub Releases provides prebuilt packages for Linux amd64. Source builds require Go 1.23 or later, Make and a C compiler.
 
 See [SECURITY.md](SECURITY.md) for full details on process lifecycle management, process group isolation, and execution sandboxing.
 
@@ -29,17 +29,19 @@ CLIProxyAPI's Linux `no-plugin` build cannot load dynamic-library plugins.
 
 ### Build and install
 
+For Linux amd64, download `agy-cliproxyapi-provider_<version>_linux_amd64.zip` and `checksums.txt` from the same [Release](https://github.com/careerisx/agy-cliproxyapi-provider/releases). For other platforms, build from source in an environment matching the host OS and architecture.
+
 ```sh
-git clone https://github.com/longafterx/cpa-agy-relay.git
-cd cpa-agy-relay
+git clone https://github.com/careerisx/agy-cliproxyapi-provider.git
+cd agy-cliproxyapi-provider
 make build
 ```
 
-Copy the resulting `cpa-agy-relay.so` (Linux), `cpa-agy-relay.dylib` (macOS) or `cpa-agy-relay.dll` (Windows) into CPA's `plugins/` directory. The Makefile embeds a target-platform MCP relay inside the library. To produce a ZIP and checksum locally, run `make package`.
+Copy the resulting `agy-cliproxyapi-provider.so` (Linux), `agy-cliproxyapi-provider.dylib` (macOS) or `agy-cliproxyapi-provider.dll` (Windows) into CPA's `plugins/` directory. The Makefile embeds a target-platform MCP relay inside the library. To produce a ZIP and checksum locally, run `make package`.
 
 ### Configuration
 
-1. Ensure the library is located in CLIProxyAPI's plugin directory. The basename must remain `cpa-agy-relay`.
+1. Ensure the library is located in CLIProxyAPI's plugin directory. The basename must remain `agy-cliproxyapi-provider`.
 2. Enable the plugin in `config.yaml`:
 
 ```yaml
@@ -47,9 +49,10 @@ plugins:
   enabled: true
   dir: "plugins"
   configs:
-    cpa-agy-relay:
+    agy-cliproxyapi-provider:
       enabled: true
       binary_path: "agy"
+      model_prefix: "agy"
       workdir: "/absolute/path/to/your/project"
       request_timeout: "30m"
       dangerously_skip_permissions: false
@@ -60,9 +63,11 @@ plugins:
       enforce_limits: false # reject requests with 429 when the model's quota group is exhausted
 ```
 
-3. Start CPA, open **AgyRelay accounts** in its management panel, and sign in. Use `/v1/models` to see the `agy-relay/` models available to this account. The built-in `agy-relay/default` selects the account's default model.
+3. Start CPA, open **agy-cliproxyapi-provider accounts** in its management panel, and sign in. Use `/v1/models` to see the `agy/` models available to this account. The built-in `agy/default` selects the account's default model.
 
-If you previously used the seed plugin, add AgyRelay under its own config key and use a separate account directory (the panel defaults to `~/.agy-relay-accounts`). Select `agy-relay/<model>` in your client. Start a new chat after switching providers because active MCP calls and conversation signing keys belong to the plugin that created them.
+Use `model_prefix: ""` to publish bare model IDs such as `default`. Set `model_prefix: "agy-relay"` to keep existing client model names when upgrading from `cpa-agy-relay`. Replace the old library and move its entry under `plugins.configs` to the new plugin ID. Existing `agy-relay` credentials and account homes can be reused.
+
+If you previously used the seed plugin, add agy-cliproxyapi-provider under its own config key and use a separate account directory (the panel defaults to `~/.agy-relay-accounts`). Select `agy/<model>` in your client. Start a new chat after switching providers because active MCP calls and conversation signing keys belong to the plugin that created them.
 
 ## Example request
 
@@ -73,7 +78,7 @@ curl http://127.0.0.1:8317/v1/chat/completions \
   -H 'Content-Type: application/json' \
   -H 'Authorization: Bearer YOUR_CLIPROXY_API_KEY' \
   -d '{
-    "model": "agy-relay/gemini-3.8-flash-high",
+    "model": "agy/gemini-3.8-flash-high",
     "messages": [
       {"role": "user", "content": "Explain what this repository does in one paragraph."}
     ]
@@ -84,7 +89,7 @@ Streaming works with the normal Chat Completions shape:
 
 ```json
 {
-  "model": "agy-relay/gemini-3.8-flash-high",
+  "model": "agy/gemini-3.8-flash-high",
   "stream": true,
   "stream_options": {"include_usage": true},
   "messages": [{"role": "user", "content": "Write a short Go example."}]
@@ -137,7 +142,7 @@ The client application can execute the function and pass the result back with `r
 
 ### Conversation Resumption
 
-An explicit ID resumes the live ACP session. After a restart, AgyRelay asks agy to restore it using `session/resume` or `session/load`, depending on the capabilities advertised by the installed CLI. If agy cannot restore an old ID, omit it and send the conversation history to start a new session.
+An explicit ID resumes the live ACP session. After a restart, agy-cliproxyapi-provider asks agy to restore it using `session/resume` or `session/load`, depending on the capabilities advertised by the installed CLI. If agy cannot restore an old ID, omit it and send the conversation history to start a new session.
 
 On `/v1/chat/completions`, save the `conversation_id` returned in the JSON response or in the final stream chunk. Pass it back in the JSON body or via `X-AGY-Conversation-ID` to resume on the same account:
 
@@ -146,7 +151,7 @@ curl http://127.0.0.1:8317/v1/chat/completions \
   -H 'Content-Type: application/json' \
   -H 'Authorization: Bearer YOUR_CLIPROXY_API_KEY' \
   -d '{
-    "model": "agy-relay/gemini-3.8-flash-high",
+    "model": "agy/gemini-3.8-flash-high",
     "conversation_id": "YOUR_PREVIOUS_CONVERSATION_ID",
     "messages": [
       {"role": "user", "content": "What was the previous answer?"}
@@ -168,7 +173,7 @@ curl http://127.0.0.1:8317/v1/chat/completions \
   -H 'Authorization: Bearer YOUR_CLIPROXY_API_KEY' \
   -H 'X-AGY-Continue-On-Another-Account: true' \
   -d '{
-    "model": "agy-relay/gemini-3.8-flash-high",
+    "model": "agy/gemini-3.8-flash-high",
     "conversation_id": "YOUR_PREVIOUS_CONVERSATION_ID",
     "agy_replay_summary": "We compared two designs and chose the simpler one.",
     "messages": [{"role": "user", "content": "What should I implement first?"}]
@@ -177,15 +182,15 @@ curl http://127.0.0.1:8317/v1/chat/completions \
 
 This starts a new native session on a different eligible account. It replays only the context you supply; it does not move files, settings, or native session state. Save the **replacement** `conversation_id` and omit the handoff header on later turns. If no other account can serve the model, the request fails rather than starting over on the original account. The management page manages accounts, not chats; a chat client can use this API to offer its own handoff action.
 
-Account-bound IDs are signed by this proxy. Keep its user-config `cpa-agy-relay/conversation.key` file across reinstalls or moves if you need existing IDs to work, along with the original account homes. CLIProxyAPI currently activates only one scheduler plugin; AgyRelay's scheduler must be active for reliable account selection on native resumes and handoffs.
+Account-bound IDs are signed by this proxy. Keep its user-config `cpa-agy-relay/conversation.key` file across reinstalls or moves if you need existing IDs to work, along with the original account homes. CLIProxyAPI currently activates only one scheduler plugin; agy-cliproxyapi-provider's scheduler must be active for reliable account selection on native resumes and handoffs.
 
 ### Reasoning Effort
 
 Reasoning effort can be configured via:
 
 1. **Embedded Model Suffix**: Selecting models like `gemini-4-hydrogen-xhigh`, `gemini-3.8-flash-high`, `gemini-3.8-flash-medium`, or `gemini-3.8-flash-low` automatically splits the last part (`low`, `medium`, `high`, `xhigh`, `max`) into reasoning effort and routes to the clean base model (`gemini-4-hydrogen`, `gemini-3.8-flash`).
-2. **Base Model Selection**: Selecting clean base models directly (e.g. `agy-relay/gemini-4-hydrogen`, `agy-relay/gemini-3.8-flash`, `agy-relay/gpt-oss-120b`) and configuring reasoning effort via UI selectors or request body (`"reasoning_effort": "low" | "medium" | "high" | "xhigh" | "max"`).
-3. **Explicit Overrides**: CLIProxyAPI thinking suffixes such as `agy-relay/gemini-4-hydrogen(xhigh)`, or colon suffixes such as `agy-relay/gemini-4-hydrogen:max`, `agy-relay/gemini-3.8-flash:high`, and `agy-relay/default:xhigh`.
+2. **Base Model Selection**: Selecting clean base models directly (e.g. `agy/gemini-4-hydrogen`, `agy/gemini-3.8-flash`, `agy/gpt-oss-120b`) and configuring reasoning effort via UI selectors or request body (`"reasoning_effort": "low" | "medium" | "high" | "xhigh" | "max"`).
+3. **Explicit Overrides**: CLIProxyAPI thinking suffixes such as `agy/gemini-4-hydrogen(xhigh)`, or colon suffixes such as `agy/gemini-4-hydrogen:max`, `agy/gemini-3.8-flash:high`, and `agy/default:xhigh`.
 4. **Headers & Metadata**: Request headers (`X-AGY-Effort`, `X-Reasoning-Effort`) or metadata fields.
 5. **Intelligent Fallbacks**: If no effort is specified for models requiring an effort flag, sensible defaults (such as `high` for Gemini and `medium` for GPT-OSS) are applied automatically, while models that do not support reasoning effort (such as Claude) use the base model. Requested levels must be supported by the target model.
 
@@ -194,6 +199,7 @@ Reasoning effort can be configured via:
 | Field | Default | Description |
 | --- | --- | --- |
 | `binary_path` | `agy` | Official Antigravity CLI executable or absolute path. |
+| `model_prefix` | `agy` | Single segment before the model name. Use `""` to publish bare IDs. |
 | `workdir` | empty | Base directory for media handling and session scoping. ACP processes and sessions use private directories. |
 | `request_timeout` | `30m` | Time budget for an ACP turn or a native MCP tool chain. Use a positive duration. |
 | `dangerously_skip_permissions` | `false` | Legacy setting accepted for compatibility. Forwarded ACP requests always enforce client permissions. |
@@ -241,15 +247,15 @@ Antigravity groups models (for example *Gemini Models* and *Claude and GPT model
   ```
 
 - **Response headers** for the requested model's group when quota data is available include `X-AGY-Limit-Group`, `X-AGY-Limit-Weekly-Remaining`, `X-AGY-Limit-Weekly-Reset`, `X-AGY-Limit-5h-Remaining`, and `X-AGY-Limit-5h-Reset`. CLIProxyAPI forwards them to clients only when `requests.passthrough-headers: true` is set (`passthrough-headers: true` in legacy config files).
-- **CLIProxyAPI quota API** — the plugin implements the `quota_provider` capability (`quota.fetch`), so the host's `/v0/management/quota/*` and `/v0/management/plugins/cpa-agy-relay/quota` endpoints work for any auth record whose provider is `agy-relay` (they require an `auth_index`).
+- **CLIProxyAPI quota API** — the plugin implements the `quota_provider` capability (`quota.fetch`), so the host's `/v0/management/quota/*` and `/v0/management/plugins/agy-cliproxyapi-provider/quota` endpoints work for any auth record whose provider is `agy-relay` (they require an `auth_index`).
 
-Each `quota.fetch` requests a fresh report, including on page load. If the check fails, the CPA quota page shows an error. The AgyRelay accounts page labels any previous values with the last successful check time. In the plugin's management API, check `error` even on HTTP 200. On failure, `fetched_at` stays at the last success and expired windows have `remaining_fraction: null`. With no history, the limits endpoint returns HTTP 502.
+Each `quota.fetch` requests a fresh report, including on page load. If the check fails, the CPA quota page shows an error. The agy-cliproxyapi-provider accounts page labels any previous values with the last successful check time. In the plugin's management API, check `error` even on HTTP 200. On failure, `fetched_at` stays at the last success and expired windows have `remaining_fraction: null`. With no history, the limits endpoint returns HTTP 502.
 
 Concurrent checks for the same account share one CLI invocation. Chat requests refresh in the background and omit quota headers after a failed check. With `enforce_limits` enabled, a known exhausted window still applies until it resets.
 
 Quota errors from `agy` during generation are returned as HTTP 429 with `retryable` set from Antigravity's own error report, so CLIProxyAPI can cool down and retry correctly. When `enforce_limits` rejects a request, the error also carries `retry_after_seconds` until the bucket resets, which CLIProxyAPI turns into a `Retry-After` header.
 
-Malformed client payloads return `request_scoped` (HTTP 400) without a credential cooldown. AgyRelay returns `model_not_found` (HTTP 404) only when a new ACP session lists other models, omits the requested model and its effort variants, and `agy` explicitly rejects the selection.
+Malformed client payloads return `request_scoped` (HTTP 400) without a credential cooldown. agy-cliproxyapi-provider returns `model_not_found` (HTTP 404) only when a new ACP session lists other models, omits the requested model and its effort variants, and `agy` explicitly rejects the selection.
 
 If the catalog is empty, fails to load or contradicts the selection error, the plugin retries setup once for a new session before sending any prompt or tool result. If discovery still fails, it returns `agy_model_discovery_failed` (HTTP 503) with `retry_after_seconds: 5`. This retry never starts a new conversation for an explicit session ID.
 
@@ -259,18 +265,18 @@ Native MCP also waits for a successful `tools/list` reply before starting stream
 
 agy keeps its login, settings and conversations in `$HOME/.gemini/antigravity-cli`. To use several Antigravity accounts, give each its own home directory. The plugin runs `agy` with `HOME` (and `USERPROFILE` on Windows) set to the home of the account CLIProxyAPI selected.
 
-**Keep `accounts_dir` outside CPA's `auth-dir`.** Using the same directory or a subdirectory lets CPA's recursive JSON scan pick up internal agy files. The OAuth panel may then show extra accounts marked `module` or `Unknown`. AgyRelay logs a warning when it detects this layout and leaves the files in place.
+**Keep `accounts_dir` outside CPA's `auth-dir`.** Using the same directory or a subdirectory lets CPA's recursive JSON scan pick up internal agy files. The OAuth panel may then show extra accounts marked `module` or `Unknown`. agy-cliproxyapi-provider logs a warning when it detects this layout and leaves the files in place.
 
 With Docker or Oh My CPA, mount persistent storage for both directories. For example, use `/data/auth` for `auth-dir` and `/data/agy-accounts` for `accounts_dir` on the same volume. To move existing accounts, stop CPA, move the agy account homes, update `accounts_dir` and the `home` field in each affected `agy-relay-*.json` file under `auth-dir`, then restart CPA.
 
 #### Adding accounts from the CLIProxyAPI panel
 
-The plugin adds an **AgyRelay accounts** entry to the management panel's sidebar. It lists every account with its usage limits and lets you add, disable and remove accounts:
+The plugin adds an **agy-cliproxyapi-provider accounts** entry to the management panel's sidebar. It lists every account with its usage limits and lets you add, disable and remove accounts:
 
 1. Click **Add account**, then copy the Google sign-in URL (for example to open it in another browser profile) or click **Open Google sign-in**, and sign in with the account to add.
 2. Google then shows an authorization code. Copy it and paste it into the panel.
 
-An **AgyRelay** provider entry also appears on the panel's OAuth login page. It runs the same flow, but the panel's callback box there expects the full `antigravity.google/oauth-callback` URL rather than just the code, so the sidebar page is the easier way.
+An **agy-cliproxyapi-provider** provider entry also appears on the panel's OAuth login page. It runs the same flow, but the panel's callback box there expects the full `antigravity.google/oauth-callback` URL rather than just the code, so the sidebar page is the easier way.
 
 Behind the scenes the plugin starts the official `agy` sign-in in a new home under `accounts_dir` (default `~/.agy-relay-accounts`) and types the pasted code into it. The tokens are exchanged and stored by `agy` itself; the plugin never sees them. CLIProxyAPI then saves an auth file pointing at the new home. Adding accounts from the panel requires Linux or macOS.
 
@@ -293,7 +299,7 @@ Use **Hide email addresses** before sharing your screen. The page shows numbered
    ```yaml
    plugins:
      configs:
-       cpa-agy-relay:
+       agy-cliproxyapi-provider:
          accounts_dir: "~/.agy-relay-accounts"
    ```
 
@@ -316,7 +322,7 @@ For requests without a native conversation ID, CLIProxyAPI chooses an eligible a
 Things to know:
 
 - New chats follow your routing strategy. [Native resumes](#conversation-resumption) stay with the original account unless your client explicitly replays the chat on another account.
-- **Disable** keeps an auth record out of rotation without removing its sign-in, and retires its account-specific model registration. With no enabled `agy-relay` auth records, no `agy-relay/` models are registered. Disable the plugin to stop serving `agy-relay/` requests entirely.
+- **Disable** keeps an auth record out of rotation without removing its sign-in, and retires its account-specific model registration. With no enabled `agy-relay` auth records, no `agy/` models are registered. Disable the plugin to stop serving `agy/` requests entirely.
 - **Remove** deletes the auth file but keeps the signed-in agy home. The plugin writes a `.cpa-agy-relay-auth-file-issued` marker inside each issued account home so `accounts_dir` will not recreate a panel-deleted auth file on restart or reload (remove the marker file if you want `accounts_dir` to re-import it).
 - The plugin discovers models through each enabled account’s ACP session and falls back to `agy models` if ACP discovery fails.
 - Each home has its own agy settings, MCP servers and plugins. The `workdir` is shared.
@@ -356,17 +362,17 @@ Native MCP is the default and has been tested with agy 1.5.20. To always use pro
 ```yaml
 plugins:
   configs:
-    cpa-agy-relay:
+    agy-cliproxyapi-provider:
       acp_tool_transport: prompt
 ```
 
-When agy advertises the ACP `turnUsage` capability (verified with agy 1.5.31), AgyRelay keeps cumulative token counts in memory for the current prompt. Each native MCP handoff reports the increase in input, cached input, output and reasoning tokens. Reasoning is part of output. When one generation calls several tools, only the first handoff reports that generation’s usage. The final response reports the remaining usage. Cancellation preserves counts already returned.
+When agy advertises the ACP `turnUsage` capability (verified with agy 1.5.31), agy-cliproxyapi-provider keeps cumulative token counts in memory for the current prompt. Each native MCP handoff reports the increase in input, cached input, output and reasoning tokens. Reasoning is part of output. When one generation calls several tools, only the first handoff reports that generation’s usage. The final response reports the remaining usage. Cancellation preserves counts already returned.
 
-Older versions without `turnUsage` use the session’s compact transcript for input, cached input and output. The transcript has no separate reasoning count, so AgyRelay omits the breakdown when it cannot attribute it to a generation. If the transcript is unavailable, the final ACP response supplies the usage.
+Older versions without `turnUsage` use the session’s compact transcript for input, cached input and output. The transcript has no separate reasoning count, so agy-cliproxyapi-provider omits the breakdown when it cannot attribute it to a generation. If the transcript is unavailable, the final ACP response supplies the usage.
 
 If `thoughtTokens` is missing, the plugin preserves valid input, cached input and output. It omits the reasoning breakdown when either boundary is unknown and reports `mcp.reasoning_unknown` to CPA. An explicit zero is preserved. A missing first sample gets up to 40 ms to arrive. A later cumulative sample can settle any outstanding difference in memory. Cancellation with unconfirmed usage produces a warning.
 
-On hosts supporting `usage_measurements`, each successful native MCP request carries one status in the executor response or stream close callback. CPA prefixes the name with `cpa-agy-relay:`. These measurements stay out of client response bodies and SSE events.
+On hosts supporting `usage_measurements`, each successful native MCP request carries one status in the executor response or stream close callback. CPA prefixes the name with `agy-cliproxyapi-provider:`. These measurements stay out of client response bodies and SSE events.
 
 | Measurement | Meaning |
 | --- | --- |
@@ -385,13 +391,13 @@ AGY_MCP_PROBE_BIN="$(command -v agy)" go test -tags 'mcp_embed mcp_probe' -run '
 
 ### Large catalogs and optional batches
 
-After applying `tool_choice` and client tool discovery, AgyRelay measures the serialized native list, including the local result reader, against a 54,000-byte budget. Each tier uses the same private MCP bridge.
+After applying `tool_choice` and client tool discovery, agy-cliproxyapi-provider measures the serialized native list, including the local result reader, against a 54,000-byte budget. Each tier uses the same private MCP bridge.
 
 1. **Full** keeps the original definitions in MCP.
 2. **Compact** moves top-level descriptions to a reference map in context. Names and parameter schemas stay in MCP.
 3. **Wrapped** supplies the full catalog in context and exposes a single entry point for client actions. This is `relay_call` for single actions or `relay_batch` when batching is enabled. Both validate each name and argument object against the filtered original catalog before returning any calls. External schema references are disabled.
 
-Enable `mcp_batch: true` under `plugins.configs.cpa-agy-relay`. The client must explicitly enable parallel calls and leave tool selection open. A forced tool remains a single call. In the full and compact tiers, the additional `relay_batch` function is omitted on a name collision or budget overflow. The wrapped tier uses a unique name on collision. Requests that depend on earlier results and tool discovery must run separately. The model chooses when to batch. Serial calls can still produce zero-usage continuations.
+Enable `mcp_batch: true` under `plugins.configs.agy-cliproxyapi-provider`. The client must explicitly enable parallel calls and leave tool selection open. A forced tool remains a single call. In the full and compact tiers, the additional `relay_batch` function is omitted on a name collision or budget overflow. The wrapped tier uses a unique name on collision. Requests that depend on earlier results and tool discovery must run separately. The model chooses when to batch. Serial calls can still produce zero-usage continuations.
 
 Each child retains its own Responses call ID and client approval. Return all outputs together, in any order, including denials and errors. The relay pairs them in memory and claims the entire set once. Invalid, partial, expired or repeated sets return HTTP 409. One `mcp_result_timeout` covers the set. Disconnects during delivery, cancellation and timeouts invalidate the whole batch.
 

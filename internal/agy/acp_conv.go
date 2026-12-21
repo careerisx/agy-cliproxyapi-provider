@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/longafterx/cpa-agy-relay/internal/toolcall"
+	"github.com/careerisx/agy-cliproxyapi-provider/internal/toolcall"
 )
 
 // Session reuse: Antigravity only hits its prompt cache inside one session, so a finished turn stays

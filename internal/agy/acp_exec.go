@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/longafterx/cpa-agy-relay/internal/toolcall"
+	"github.com/careerisx/agy-cliproxyapi-provider/internal/toolcall"
 )
 
 const (
@@ -193,7 +193,7 @@ func buildACPBlocks(chatReq turnRequest, opts agyOptions, cfg Config) ([]acpProm
 	}
 	if cfg.MaxPromptBytes > 0 && cfg.MaxPromptAction == PromptActionError && len(prompt) > cfg.MaxPromptBytes {
 		releaseMediaRefs(mediaPathsFromBlocks(attachments))
-		log.Printf("cpa-agy-relay: rejecting oversized acp prompt (%d bytes > max_prompt_bytes=%d, messages=%d, tools=%d, model=%s)", len(prompt), cfg.MaxPromptBytes, len(chatReq.Messages), len(chatReq.Tools), opts.NativeModel)
+		log.Printf("agy-cliproxyapi-provider: rejecting oversized acp prompt (%d bytes > max_prompt_bytes=%d, messages=%d, tools=%d, model=%s)", len(prompt), cfg.MaxPromptBytes, len(chatReq.Messages), len(chatReq.Tools), opts.NativeModel)
 		return nil, nil, promptTooLargeErrorWithContext(len(prompt), cfg.MaxPromptBytes, len(chatReq.Messages), len(chatReq.Tools))
 	}
 	blocks := []acpPromptBlock{{"type": "text", "text": prompt}}
@@ -321,7 +321,7 @@ func safeGo(name string, fn func()) {
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				log.Printf("cpa-agy-relay: %s panic: %v", name, r)
+				log.Printf("agy-cliproxyapi-provider: %s panic: %v", name, r)
 			}
 		}()
 		fn()

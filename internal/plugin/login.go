@@ -19,8 +19,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/longafterx/cpa-agy-relay/internal/agy"
-	"github.com/longafterx/cpa-agy-relay/internal/process"
+	"github.com/careerisx/agy-cliproxyapi-provider/internal/agy"
+	"github.com/careerisx/agy-cliproxyapi-provider/internal/process"
 )
 
 // Adding an account from CLIProxyAPI runs agy's own interactive sign-in under a fresh account

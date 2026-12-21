@@ -56,6 +56,25 @@ func TestParsePluginConfigRejectsBadTimeout(t *testing.T) {
 	}
 }
 
+func TestParseModelPrefix(t *testing.T) {
+	cases := map[string]string{
+		"":                          "agy",
+		"model_prefix:":             "",
+		"model_prefix: null":        "",
+		`model_prefix: ""`:          "",
+		"model_prefix: antigravity": "antigravity",
+	}
+	for yaml, want := range cases {
+		cfg, err := ParseConfig([]byte(yaml))
+		if err != nil || cfg.ModelPrefix != want {
+			t.Errorf("ParseConfig(%q): prefix = %q, err = %v, want %q", yaml, cfg.ModelPrefix, err, want)
+		}
+	}
+	if _, err := ParseConfig([]byte("model_prefix: agy/models")); err == nil {
+		t.Error("expected model_prefix containing a slash to be rejected")
+	}
+}
+
 func TestParsePluginConfigRejectsBadReasoningEffort(t *testing.T) {
 	if _, err := ParseConfig([]byte("reasoning_effort: extreme\n")); err == nil {
 		t.Fatal("expected invalid reasoning_effort error")

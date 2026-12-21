@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/longafterx/cpa-agy-relay/internal/agy"
+	"github.com/careerisx/agy-cliproxyapi-provider/internal/agy"
 )
 
 func TestResolveAuthDir(t *testing.T) {

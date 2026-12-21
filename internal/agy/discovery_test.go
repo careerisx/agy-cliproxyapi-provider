@@ -88,7 +88,7 @@ func (e discoveryEnv) AuthFile(t *testing.T, file, content string) {
 func modelIDs(models []Model) []string {
 	var ids []string
 	for _, m := range models {
-		if m.ID != "agy-relay/default" {
+		if m.ID != "agy-relay/default" && m.ID != "agy/default" {
 			ids = append(ids, m.ID)
 		}
 	}
@@ -233,11 +233,42 @@ func TestRequestTimeHomeDoesNotFlipAccountCatalogs(t *testing.T) {
 
 	requestCfg := env.cfg
 	requestCfg.AccountHome = b
-	if native := resolveNativeModel("agy-relay/model-b", requestCfg); native != "model-b" {
+	if native := resolveNativeModel("agy/model-b", requestCfg); native != "model-b" {
 		t.Fatalf("resolveNativeModel = %q", native)
 	}
-	if got := mustForAuth(t, a); !reflect.DeepEqual(got, []string{"agy-relay/model-a", "agy-relay/shared"}) {
+	if got := mustForAuth(t, a); !reflect.DeepEqual(got, []string{"agy/model-a", "agy/shared"}) {
 		t.Fatalf("account a flipped to %v", got)
+	}
+}
+
+func TestConfiguredModelPrefixReusesCatalog(t *testing.T) {
+	env := NewDiscoveryFixture(t)
+	home := env.Account(t, "acct-a", true)
+	env.AuthFile(t, "a.json", `{"type":"agy-relay","home":"`+home+`"}`)
+	mustForAuth(t, home)
+
+	for _, tc := range []struct {
+		prefix, modelID, defaultID string
+	}{
+		{"agy", "agy/model-a", "agy/default"},
+		{"custom", "custom/model-a", "custom/default"},
+		{"", "model-a", "default"},
+	} {
+		cfg := env.cfg
+		cfg.AccountHome = home
+		cfg.ModelPrefix = tc.prefix
+
+		models := CachedModels(cfg)
+		if len(models) != 3 || models[0].ID != tc.defaultID ||
+			models[1].ID != tc.modelID || models[1].Name != tc.modelID {
+			t.Errorf("prefix %q published %+v", tc.prefix, models)
+		}
+		if native := resolveNativeModel(tc.modelID, cfg); native != "model-a" {
+			t.Errorf("model %q resolved to %q", tc.modelID, native)
+		}
+	}
+	if calls := env.DiscoveryCalls(t); calls != 1 {
+		t.Fatalf("expected one discovery for all prefixes, got %d", calls)
 	}
 }
 
@@ -299,7 +330,7 @@ func TestModelForAuthDiscoveryFailureIsRetryableAndNotCached(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(flaky, "ok"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := mustForAuth(t, flaky); !reflect.DeepEqual(got, []string{"agy-relay/model-flaky"}) {
+	if got := mustForAuth(t, flaky); !reflect.DeepEqual(got, []string{"agy/model-flaky"}) {
 		t.Fatalf("after recovery: %v", got)
 	}
 }

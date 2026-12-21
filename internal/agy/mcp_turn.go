@@ -165,7 +165,7 @@ func (t *mcpTurn) next(ctx context.Context, trace *mcpTrace, messages []chatMess
 				result.window = t.sink.window.Load()
 			}
 			if trace.state == usagePending && t.err == nil {
-				log.Printf("cpa-agy-relay: MCP final response has no confirmed new usage")
+				log.Printf("agy-cliproxyapi-provider: MCP final response has no confirmed new usage")
 			}
 			result.Response = segment.String()
 			result.nativeMCP = true
@@ -342,7 +342,7 @@ func (p *acpPlan) executeNativeMCP(
 				t.err = fmt.Errorf("MCP session failed: %v", v)
 			}
 			if t.pending.Load() && (t.ctx.Err() != nil || t.err != nil) {
-				log.Printf("cpa-agy-relay: MCP turn ended with unconfirmed usage")
+				log.Printf("agy-cliproxyapi-provider: MCP turn ended with unconfirmed usage")
 			}
 			cancel()
 			releaseMediaRefs(paths)
@@ -470,7 +470,7 @@ func (t *mcpTurn) run(cfg Config, opts agyOptions, blocks []acpPromptBlock, cata
 	// A failed poll also invalidates an otherwise plausible "model not found".
 	// Preserve explicit authentication, quota and permission failures.
 	if (err == nil || AsError(err).Code == errorCodeModelNotFound) && bridge.modelPollFailed(c.stderr.String()) {
-		log.Printf("cpa-agy-relay: AGY model catalog poll failed during native MCP startup")
+		log.Printf("agy-cliproxyapi-provider: AGY model catalog poll failed during native MCP startup")
 		return agyResult{}, modelDiscoveryError()
 	}
 	if err != nil {

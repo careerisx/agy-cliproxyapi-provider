@@ -1,4 +1,4 @@
-BINARY := cpa-agy-relay
+BINARY := agy-cliproxyapi-provider
 PLUGIN_DIR := cmd/$(BINARY)
 RELAY_BINARY := internal/agy/bin/mcp-relay
 VERSION ?= 0.1.0-dev
@@ -18,7 +18,7 @@ ARCHIVE := $(DIST)/$(BINARY)_$(VERSION)_$(GOOS)_$(GOARCH).zip
 
 build: mcp-relay
 	CGO_ENABLED=1 GOOS=$(GOOS) GOARCH=$(GOARCH) go build -tags mcp_embed -trimpath -buildmode=c-shared \
-		-ldflags="-s -w -X github.com/longafterx/cpa-agy-relay/internal/agy.Version=$(VERSION)" -o $(LIBRARY) ./$(PLUGIN_DIR)
+		-ldflags="-s -w -X github.com/careerisx/agy-cliproxyapi-provider/internal/agy.Version=$(VERSION)" -o $(LIBRARY) ./$(PLUGIN_DIR)
 
 mcp-relay:
 	mkdir -p $(dir $(RELAY_BINARY))

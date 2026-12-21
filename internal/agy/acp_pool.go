@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/longafterx/cpa-agy-relay/internal/process"
+	"github.com/careerisx/agy-cliproxyapi-provider/internal/process"
 )
 
 const (
@@ -57,7 +57,7 @@ func beginACPWork() error {
 	acpQuiesceState.Lock()
 	defer acpQuiesceState.Unlock()
 	if acpQuiesceState.draining {
-		return newRetryableError("plugin_quiescing", "cpa-agy-relay plugin is shutting down", http.StatusServiceUnavailable)
+		return newRetryableError("plugin_quiescing", "agy-cliproxyapi-provider plugin is shutting down", http.StatusServiceUnavailable)
 	}
 	acpQuiesceState.inFlight++
 	return nil
@@ -92,7 +92,7 @@ func acquireACP(ctx context.Context, cfg Config) (*acpClient, error) {
 	acpPool.Lock()
 	if acpPool.retired {
 		acpPool.Unlock()
-		return nil, newRetryableError("plugin_quiescing", "cpa-agy-relay plugin is shutting down", http.StatusServiceUnavailable)
+		return nil, newRetryableError("plugin_quiescing", "agy-cliproxyapi-provider plugin is shutting down", http.StatusServiceUnavailable)
 	}
 	if c := acpPool.clients[key]; c != nil && c.alive() {
 		acpPool.Unlock()
@@ -323,7 +323,7 @@ func startACP(parent context.Context, cfg Config, key string, bridge *mcpBridge)
 	acpPool.Lock()
 	if acpPool.retired {
 		acpPool.Unlock()
-		err := newRetryableError("plugin_quiescing", "cpa-agy-relay plugin is shutting down", http.StatusServiceUnavailable)
+		err := newRetryableError("plugin_quiescing", "agy-cliproxyapi-provider plugin is shutting down", http.StatusServiceUnavailable)
 		c.shutdown(err)
 		return nil, err
 	}

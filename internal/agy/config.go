@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 type Config struct {
 	BinaryPath                 string
+	ModelPrefix                string
 	Workdir                    string
 	RequestTimeout             string
 	DangerouslySkipPermissions bool
@@ -40,6 +42,7 @@ type Config struct {
 func DefaultConfig() Config {
 	return Config{
 		BinaryPath:              "agy",
+		ModelPrefix:             defaultModelPrefix,
 		RequestTimeout:          "30m",
 		LimitsTracking:          true,
 		LimitsRefreshInterval:   "1m",
@@ -52,6 +55,7 @@ func DefaultConfig() Config {
 }
 
 const (
+	defaultModelPrefix      = "agy"
 	PromptActionSplit       = "split"
 	PromptActionError       = "error"
 	defaultMaxPromptBytes   = 150000
@@ -59,6 +63,25 @@ const (
 	defaultMCPResultTimeout = "5m"
 	minStreamKeepalive      = 15 * time.Second
 )
+
+var modelPrefixPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+func (cfg Config) publicModelID(slug string) string {
+	if cfg.ModelPrefix == "" {
+		return slug
+	}
+	return cfg.ModelPrefix + "/" + slug
+}
+
+func (cfg Config) modelSlug(model string) string {
+	model = strings.TrimSpace(model)
+	prefix, slug, found := strings.Cut(model, "/")
+	if found && prefix != "" && (strings.EqualFold(prefix, cfg.ModelPrefix) ||
+		strings.EqualFold(prefix, catalogModelPrefix) || strings.EqualFold(prefix, "antigravity")) {
+		return slug
+	}
+	return model
+}
 
 // acpSettingsChanged reports a change that running resident agy processes cannot pick up.
 func acpSettingsChanged(a, b Config) bool {
@@ -322,6 +345,19 @@ func ParseConfig(raw []byte) (Config, error) {
 		}
 		key := normalizeConfigKey(strings.TrimSpace(line[:idx]))
 		value := strings.TrimSpace(line[idx+1:])
+		if key == "model_prefix" {
+			switch value {
+			case "", "~", "null", "Null", "NULL":
+				cfg.ModelPrefix = ""
+			default:
+				prefix := unquoteYAMLScalar(value)
+				if prefix != "" && !modelPrefixPattern.MatchString(prefix) {
+					return Config{}, fmt.Errorf("line %d: model_prefix must be empty or a single model ID segment", lineNo+1)
+				}
+				cfg.ModelPrefix = prefix
+			}
+			continue
+		}
 		if value == "" { // nested mapping such as store:
 			continue
 		}

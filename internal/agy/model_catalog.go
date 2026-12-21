@@ -17,12 +17,15 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/longafterx/cpa-agy-relay/internal/process"
+	"github.com/careerisx/agy-cliproxyapi-provider/internal/process"
 )
 
 const (
 	catalogTTL         = time.Minute
 	acpDiscoverTimeout = 20 * time.Second
+
+	// Keep the cache format stable when the public model prefix changes.
+	catalogModelPrefix = "agy-relay"
 )
 
 var catalogRetryAfter = 10 * time.Second
@@ -70,13 +73,13 @@ var modelCacheDirOverride string
 // a symlink or FIFO for the plugin to follow or block on.
 func modelCatalogCachePath() (string, bool) {
 	if modelCacheDirOverride != "" {
-		return filepath.Join(modelCacheDirOverride, PluginID, "models.json"), true
+		return filepath.Join(modelCacheDirOverride, stateDirectoryName, "models.json"), true
 	}
 	dir, err := os.UserCacheDir()
 	if err != nil || dir == "" {
 		return "", false
 	}
-	return filepath.Join(dir, PluginID, "models.json"), true
+	return filepath.Join(dir, stateDirectoryName, "models.json"), true
 }
 
 func modelCatalogCachePathFor(cfg Config) (string, bool) {
@@ -225,7 +228,7 @@ func CachedModels(cfg Config) []Model {
 	if len(merged) == 0 {
 		merged, _ = builtinCatalog()
 	}
-	return cloneModels(merged)
+	return publicModels(cfg, merged)
 }
 
 func ReconcileAccounts() {
@@ -250,11 +253,11 @@ func ReconcileAccounts() {
 func standardBuiltinModels() []Model {
 	return []Model{
 		{
-			ID:                         ProviderID + "/default",
+			ID:                         catalogModelPrefix + "/default",
 			Object:                     "model",
 			OwnedBy:                    "google-antigravity-cli",
 			DisplayName:                "Antigravity CLI (default model)",
-			Name:                       ProviderID + "/default",
+			Name:                       catalogModelPrefix + "/default",
 			Description:                "Uses the default model selected by the installed official agy CLI.",
 			SupportedGenerationMethods: []string{"chat"},
 			UserDefined:                true,
@@ -427,7 +430,7 @@ func discoverModelsACP(cfg Config) ([]Model, map[string]string, error) {
 	mapping := map[string]string{}
 	seen := map[string]bool{}
 	add := func(o acpModelOption, description string) {
-		id := ProviderID + "/" + o.ID
+		id := catalogModelPrefix + "/" + o.ID
 		if seen[id] {
 			return
 		}
@@ -474,16 +477,16 @@ func mergeDiscoveredNativeMap(nativeByID, mapping map[string]string) {
 	// map iteration order never lets a display label overwrite a clean base slug.
 	for id, native := range mapping {
 		nativeByID[id] = native
-		slug := strings.TrimPrefix(id, ProviderID+"/")
+		slug := strings.TrimPrefix(id, catalogModelPrefix+"/")
 		nativeByID[slug] = native
 		nativeByID["antigravity/"+slug] = native
 	}
 	for id := range mapping {
-		slug := strings.TrimPrefix(id, ProviderID+"/")
+		slug := strings.TrimPrefix(id, catalogModelPrefix+"/")
 		baseSlug := stripEffortSuffix(slug)
 		if baseSlug != slug {
 			nativeByID[baseSlug] = baseSlug
-			nativeByID[ProviderID+"/"+baseSlug] = baseSlug
+			nativeByID[catalogModelPrefix+"/"+baseSlug] = baseSlug
 			nativeByID["antigravity/"+baseSlug] = baseSlug
 		}
 	}
@@ -504,6 +507,16 @@ func cloneModels(in []Model) []Model {
 	copy(out, in)
 	for i := range out {
 		out[i].SupportedGenerationMethods = append([]string(nil), out[i].SupportedGenerationMethods...)
+	}
+	return out
+}
+
+func publicModels(cfg Config, models []Model) []Model {
+	out := cloneModels(models)
+	for i := range out {
+		slug := strings.TrimPrefix(out[i].ID, catalogModelPrefix+"/")
+		out[i].ID = cfg.publicModelID(slug)
+		out[i].Name = out[i].ID
 	}
 	return out
 }
@@ -551,7 +564,7 @@ func parseAgyModelLines(output string) ([]Model, map[string]string) {
 			name = humanizeModelName(slug)
 		}
 
-		id := ProviderID + "/" + slug
+		id := catalogModelPrefix + "/" + slug
 		if _, exists := byID[id]; !exists {
 			byID[id] = Model{
 				ID:                         id,
@@ -569,7 +582,7 @@ func parseAgyModelLines(output string) ([]Model, map[string]string) {
 
 		baseSlug := stripEffortSuffix(slug)
 		if baseSlug != slug {
-			baseID := ProviderID + "/" + baseSlug
+			baseID := catalogModelPrefix + "/" + baseSlug
 			baseName := stripEffortLabel(name)
 			if baseName == "" || baseName == baseSlug || looksLikeModelSlug(baseName) {
 				baseName = humanizeModelName(baseSlug)
@@ -633,9 +646,7 @@ func slugifyModelLabel(label string) string {
 }
 
 func resolveNativeModel(model string, cfg Config) string {
-	cleanModel := strings.TrimSpace(model)
-	cleanModel = strings.TrimPrefix(cleanModel, "antigravity/")
-	cleanModel = strings.TrimPrefix(cleanModel, ProviderID+"/")
+	cleanModel := cfg.modelSlug(model)
 
 	if cleanModel == "" || cleanModel == "default" {
 		return ""
@@ -646,7 +657,7 @@ func resolveNativeModel(model string, cfg Config) string {
 	if native, ok := nativeByID[cleanModel]; ok && native != "" {
 		return native
 	}
-	if native, ok := nativeByID[ProviderID+"/"+cleanModel]; ok && native != "" {
+	if native, ok := nativeByID[catalogModelPrefix+"/"+cleanModel]; ok && native != "" {
 		return native
 	}
 	return cleanModel
@@ -663,5 +674,5 @@ func ModelsForAccount(metadata map[string]any) ([]Model, error) {
 		return nil, modelDiscoveryError()
 	}
 	ReconcileAccounts()
-	return cloneModels(models), nil
+	return publicModels(cfg, models), nil
 }

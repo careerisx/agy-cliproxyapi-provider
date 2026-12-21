@@ -1,4 +1,4 @@
-# AgyRelay 使用参考
+# agy-cliproxyapi-provider 使用参考
 
 [返回图文安装指南](../README.zh-CN.md)
 
@@ -10,7 +10,7 @@
 
 模型请求统一通过 ACP（Agent Client Protocol）发送。普通请求可以复用常驻的 `agy acp` 进程，长提示词在同一个会话中分段发送。默认通过 MCP 提供客户端工具，大目录也保留原生调用。客户端负责每一项的授权和执行。
 
-从 seed 插件迁移时，使用新配置键 `cpa-agy-relay`，并为 AgyRelay 分配独立的账号目录。面板默认将账号保存在 `~/.agy-relay-accounts`。切换客户端的模型前缀后请新建对话，原插件的 MCP 调用和会话签名密钥仍属于原插件。
+从 seed 插件迁移时，使用新配置键 `agy-cliproxyapi-provider`，并为 agy-cliproxyapi-provider 分配独立的账号目录。面板默认将账号保存在 `~/.agy-relay-accounts`。切换客户端的模型前缀后请新建对话，原插件的 MCP 调用和会话签名密钥仍属于原插件。
 
 ## 发送请求
 
@@ -21,7 +21,7 @@ curl http://127.0.0.1:8317/v1/chat/completions \
   -H 'Content-Type: application/json' \
   -H 'Authorization: Bearer YOUR_CLIPROXY_API_KEY' \
   -d '{
-    "model": "agy-relay/default",
+    "model": "agy/default",
     "messages": [{"role": "user", "content": "用一段话说明这个仓库的用途。"}]
   }'
 ```
@@ -30,7 +30,7 @@ curl http://127.0.0.1:8317/v1/chat/completions \
 
 ```json
 {
-  "model": "agy-relay/default",
+  "model": "agy/default",
   "stream": true,
   "stream_options": {"include_usage": true},
   "messages": [{"role": "user", "content": "写一个简短的 Go 示例。"}]
@@ -92,7 +92,7 @@ curl http://127.0.0.1:8317/v1/chat/completions \
   -H 'Content-Type: application/json' \
   -H 'Authorization: Bearer YOUR_CLIPROXY_API_KEY' \
   -d '{
-    "model": "agy-relay/default",
+    "model": "agy/default",
     "conversation_id": "YOUR_PREVIOUS_CONVERSATION_ID",
     "messages": [{"role": "user", "content": "把上一条回答概括成三点。"}]
   }'
@@ -110,7 +110,7 @@ curl http://127.0.0.1:8317/v1/chat/completions \
   -H 'Authorization: Bearer YOUR_CLIPROXY_API_KEY' \
   -H 'X-AGY-Continue-On-Another-Account: true' \
   -d '{
-    "model": "agy-relay/default",
+    "model": "agy/default",
     "conversation_id": "YOUR_PREVIOUS_CONVERSATION_ID",
     "agy_replay_summary": "我们比较了两种设计，决定采用较简单的方案。",
     "messages": [{"role": "user", "content": "第一步该实现什么？"}]
@@ -119,15 +119,15 @@ curl http://127.0.0.1:8317/v1/chat/completions \
 
 插件在另一个符合条件的账号上新建原生会话，用请求中提供的历史或摘要恢复上下文。文件、设置和原生会话状态保留在原账号。请保存响应返回的**新 `conversation_id`**，后续请求省略换账号的请求头。如果没有其他可用账号，请求会失败。客户端可以用这个接口实现会话切换，管理面板只提供账号管理功能。
 
-代理使用用户配置目录下的 `cpa-agy-relay/conversation.key` 为账号绑定的会话 ID 签名。重装或迁移时，要继续使用既有 ID，需要同时保留该文件和原账号的主目录。CPA 同时只启用一个调度器插件，原生会话续接和跨账号切换需要启用 AgyRelay 的调度器才能可靠地选择账号。
+代理使用用户配置目录下的 `cpa-agy-relay/conversation.key` 为账号绑定的会话 ID 签名。重装或迁移时，要继续使用既有 ID，需要同时保留该文件和原账号的主目录。CPA 同时只启用一个调度器插件，原生会话续接和跨账号切换需要启用 agy-cliproxyapi-provider 的调度器才能可靠地选择账号。
 
 ### 推理强度
 
 可选值为 `low`、`medium`、`high`、`xhigh` 和 `max`，实际可用等级由模型决定。多个位置同时指定强度时，插件优先采用下列靠前的设置。
 
-1. CPA 的括号后缀，例如 `agy-relay/gemini-4-hydrogen(xhigh)`。
-2. 冒号后缀，例如 `agy-relay/default:xhigh` 或 `agy-relay/gemini-3.8-flash:high`。
-3. 模型名自带的等级后缀，例如 `agy-relay/gemini-3.8-flash-medium`。插件会解析出基础模型和强度。
+1. CPA 的括号后缀，例如 `agy/gemini-4-hydrogen(xhigh)`。
+2. 冒号后缀，例如 `agy/default:xhigh` 或 `agy/gemini-3.8-flash:high`。
+3. 模型名自带的等级后缀，例如 `agy/gemini-3.8-flash-medium`。插件会解析出基础模型和强度。
 4. 请求体中的 `reasoning_effort`。在客户端有单独的强度选择器时，可以选基础模型名并通过该字段指定等级。
 5. 请求头 `X-AGY-Effort` 或 `X-Reasoning-Effort`，其次是请求元数据中的 `reasoning_effort` 或 `effort`。
 6. 插件配置中的 `reasoning_effort`，最后才是模型默认值。支持强度设置的 Gemini 默认 `high`，GPT-OSS 默认 `medium`。Claude 等不支持此设置的模型会使用基础模型。
@@ -141,16 +141,18 @@ plugins:
   enabled: true
   dir: "plugins"
   configs:
-    cpa-agy-relay:
+    agy-cliproxyapi-provider:
       enabled: true
       binary_path: "/opt/agy/bin/agy"
+      model_prefix: "agy"
 ```
 
-所有字段都位于 `plugins.configs.cpa-agy-relay` 下。下表中的「空」表示可以省略该项。
+所有字段都位于 `plugins.configs.agy-cliproxyapi-provider` 下。省略 `model_prefix` 时，默认模型 ID 为 `agy/default`。显式设置 `model_prefix: ""` 时，默认模型 ID 为 `default`。下表中的「空」表示可以省略该项。
 
 | 字段 | 默认值 | 用途 |
 | --- | --- | --- |
 | `binary_path` | `agy` | 官方 Antigravity CLI 的可执行文件名或绝对路径。 |
+| `model_prefix` | `agy` | 模型 ID 的前缀，使用不带斜杠的单段名称。显式留空时直接发布模型名。 |
 | `workdir` | 空 | 用于媒体处理与区分会话。ACP 进程和会话使用专用临时目录。 |
 | `acp_tool_transport` | `mcp` | 默认按目录大小分三级处理，调用均走原生 MCP。显式选择 `prompt` 可使用隔离的文本工具协议。 |
 | `mcp_batch` | `false` | 开启后，只有客户端显式允许并行时，才提供每批最多 8 项的批量调用。 |
@@ -180,7 +182,7 @@ Antigravity 按模型分组跟踪额度，例如 *Gemini Models* 和 *Claude and
 
 - **管理 API**　携带 CPA 管理密钥请求 `GET /v0/management/agy-relay/limits`。加上 `?refresh=1` 可跳过缓存，立即查询。返回结构见下例。
 - **模型请求的响应头**　`X-AGY-Limit-Group` 指明模型分组。`X-AGY-Limit-Weekly-Remaining`、`X-AGY-Limit-Weekly-Reset`、`X-AGY-Limit-5h-Remaining` 和 `X-AGY-Limit-5h-Reset` 提供剩余额度和重置时间。要让客户端收到这些头，需设置 `requests.passthrough-headers: true`，旧版配置使用顶层的 `passthrough-headers: true`。
-- **CPA 额度 API**　插件实现了 `quota_provider` 能力（`quota.fetch`）。CPA 的 `/v0/management/quota/*` 和 `/v0/management/plugins/cpa-agy-relay/quota` 可以通过 `auth_index` 查询指定 `agy-relay` 凭据的额度。
+- **CPA 额度 API**　插件实现了 `quota_provider` 能力（`quota.fetch`）。CPA 的 `/v0/management/quota/*` 和 `/v0/management/plugins/agy-cliproxyapi-provider/quota` 可以通过 `auth_index` 查询指定 `agy-relay` 凭据的额度。
 
 ```json
 {
@@ -198,7 +200,7 @@ Antigravity 按模型分组跟踪额度，例如 *Gemini Models* 和 *Claude and
 }
 ```
 
-CPA 额度页加载和手动刷新都会调用 `quota.fetch`。插件每次都主动查询，失败时向 CPA 返回错误。AgyRelay 账号页会标明刷新失败和上次成功查询时间，只显示尚未过期的历史额度。已过期的窗口显示“已过期，额度未知”。
+CPA 额度页加载和手动刷新都会调用 `quota.fetch`。插件每次都主动查询，失败时向 CPA 返回错误。agy-cliproxyapi-provider 账号页会标明刷新失败和上次成功查询时间，只显示尚未过期的历史额度。已过期的窗口显示“已过期，额度未知”。
 
 读取插件的 `/limits` 和 `/accounts` 接口时，即使 HTTP 状态为 200，也要检查报告或各账号的 `error` 字段。查询失败时，`fetched_at` 保留上次成功时间，已过期窗口的 `remaining_fraction` 为 `null`。没有历史数据时，`/limits` 返回 HTTP 502。
 
@@ -216,19 +218,19 @@ CPA 额度页加载和手动刷新都会调用 `quota.fetch`。插件每次都�
 
 `agy` 把登录状态、设置和会话保存在 `$HOME/.gemini/antigravity-cli` 中。多个账号需要各自独立的主目录。CPA 选定账号后，插件使用该账号的 `HOME` 启动 `agy`。Windows 上还会设置 `USERPROFILE`。
 
-**不要将 `accounts_dir` 设为 CPA 的 `auth-dir` 或其子目录。** CPA 会递归扫描其中的 JSON 文件，可能把 `agy` 的内部文件识别为 OAuth 账号，导致面板多出 `module` 或 `Unknown` 条目。AgyRelay 检测到目录冲突时只记录警告，不会自动移动文件。
+**不要将 `accounts_dir` 设为 CPA 的 `auth-dir` 或其子目录。** CPA 会递归扫描其中的 JSON 文件，可能把 `agy` 的内部文件识别为 OAuth 账号，导致面板多出 `module` 或 `Unknown` 条目。agy-cliproxyapi-provider 检测到目录冲突时只记录警告，不会自动移动文件。
 
 使用 Docker 或 Oh My CPA 时，两个目录可以共用一个持久化卷。例如，将 `auth-dir` 设为 `/data/auth`，将 `accounts_dir` 设为 `/data/agy-accounts`。迁移已有账号时，先停止 CPA，移动各个 `agy` 账号主目录，修改 `accounts_dir`，并更新 `auth-dir` 下对应 `agy-relay-*.json` 文件中的 `home` 路径，再启动 CPA。
 
 ### 在管理面板中添加账号
 
-1. 在与 CPA 同源的管理面板勾选「记住密码」并登录，打开侧栏的 **AgyRelay accounts**。账号页读取该站点保存的管理登录信息，兼容 CPAMC 的 `enc::v2::` 及旧版存储格式。
+1. 在与 CPA 同源的管理面板勾选「记住密码」并登录，打开侧栏的 **agy-cliproxyapi-provider accounts**。账号页读取该站点保存的管理登录信息，兼容 CPAMC 的 `enc::v2::` 及旧版存储格式。
 2. 点击「添加账号」，然后点击「打开 Google 登录页」，或复制链接到其他浏览器配置文件，用目标账号登录。
 3. 将 Google 显示的授权码粘贴回账号页并点击「添加」。登录成功后就可以看到账号状态、模型分组和剩余额度。
 
 账号页跟随同源 CPA 面板的语言设置。面板选用简体或繁体中文时，账号页显示简体中文，其他语言显示英文。分享屏幕前可以启用「隐藏邮箱地址」，页面会用编号代替账号名，同时隐藏凭据文件名和主目录。该偏好保存在当前浏览器，仅影响页面显示。
 
-管理面板的 OAuth 登录页也有 **AgyRelay** 入口。该入口需要粘贴完整的 `antigravity.google/oauth-callback` 回调 URL。侧栏账号页可以直接粘贴授权码。
+管理面板的 OAuth 登录页也有 **agy-cliproxyapi-provider** 入口。该入口需要粘贴完整的 `antigravity.google/oauth-callback` 回调 URL。侧栏账号页可以直接粘贴授权码。
 
 面板添加账号支持 Linux 和 macOS。插件在 `accounts_dir` 下创建新主目录并启动官方 CLI 登录，把用户粘贴的授权码交给 `agy`。令牌由 `agy` 自行交换和保存，CPA 的凭据文件只需指向该账号的主目录。
 
@@ -247,7 +249,7 @@ HOME=~/.agy-relay-accounts/personal agy
 ```yaml
 plugins:
   configs:
-    cpa-agy-relay:
+    agy-cliproxyapi-provider:
       accounts_dir: "~/.agy-relay-accounts"
 ```
 
@@ -267,7 +269,7 @@ plugins:
 
 - 新对话遵循 CPA 的 `routing.strategy`。默认的 `round-robin` 在同一优先级的可用账号间轮询，`fill-first` 优先使用第一个可用账号。在支持 `weighted-round-robin` 的 CPA 上，可以为凭据文件设置数字 `weight`。例如权重 `3` 和 `1` 对应大约 75% 和 25% 的请求数，实际 token 消耗取决于各次请求。各账号单独计算额度。
 - 已有原生会话默认使用原账号。客户端可以显式携带历史或摘要换账号继续。[继续会话](#继续会话)
-- **停用**会使账号退出轮询，并撤销该账号的模型注册，登录状态仍保留。所有 `agy-relay` 账号都停用后，CPA 将不再注册 `agy-relay/` 模型。要整体停止提供服务，可以停用插件。
+- **停用**会使账号退出轮询，并撤销该账号的模型注册，登录状态仍保留。所有 `agy-relay` 账号都停用后，CPA 将不再注册 `agy/` 模型。要整体停止提供服务，可以停用插件。
 - **移除**会删除 CPA 凭据文件，保留 `agy` 账号主目录和登录状态。插件在签发过凭据的主目录中写入 `.cpa-agy-relay-auth-file-issued` 标记，防止重新加载时自动导入已移除的账号。需要重新导入时，可以删除该标记。
 - 插件通过每个启用账号的 ACP 会话查询可用模型。查询失败时会调用 `agy models`。各账号拥有独立的 `agy` 设置、MCP 服务和插件，共享同一个 `workdir`。
 
@@ -278,17 +280,17 @@ plugins:
 ```yaml
 plugins:
   configs:
-    cpa-agy-relay:
+    agy-cliproxyapi-provider:
       acp_tool_transport: prompt
 ```
 
-当 agy 声明支持 ACP `turnUsage` 时（已验证 agy 1.5.31），AgyRelay 在内存里保存本轮累计用量。每次原生 MCP 工具交接时，插件按差值上报输入、缓存读取、输出和推理 token。推理 token 已包含在输出中。一次生成调用多个工具时，只有首个工具响应记录这次用量。最终响应只记录剩余用量。中途取消会保留已返回的用量。
+当 agy 声明支持 ACP `turnUsage` 时（已验证 agy 1.5.31），agy-cliproxyapi-provider 在内存里保存本轮累计用量。每次原生 MCP 工具交接时，插件按差值上报输入、缓存读取、输出和推理 token。推理 token 已包含在输出中。一次生成调用多个工具时，只有首个工具响应记录这次用量。最终响应只记录剩余用量。中途取消会保留已返回的用量。
 
 不支持 `turnUsage` 的旧版 agy 仍通过会话记录统计输入、缓存读取和输出。会话记录没有独立的推理计数，无法分步归属时，插件会省略推理明细。会话记录不可读时，以最终 ACP 回包结算。
 
 ### 怎样判断零用量
 
-支持 `usage_measurements` 的 CPA 会在成功的原生 MCP 请求上收到以下三种标记之一。宿主会给指标名加上 `cpa-agy-relay:` 前缀。客户端的 Responses 正文和 SSE 事件不包含这些内部指标。
+支持 `usage_measurements` 的 CPA 会在成功的原生 MCP 请求上收到以下三种标记之一。宿主会给指标名加上 `agy-cliproxyapi-provider:` 前缀。客户端的 Responses 正文和 SSE 事件不包含这些内部指标。
 
 | 标记 | 含义 |
 | --- | --- |
@@ -334,7 +336,7 @@ AGY 1.5.31 会把超过 10,240 字节的工具文本转存为服务器文件。�
 ```yaml
 plugins:
   configs:
-    cpa-agy-relay:
+    agy-cliproxyapi-provider:
       acp_tool_transport: mcp
       mcp_batch: true
 ```
@@ -376,7 +378,7 @@ AGY_MCP_PROBE_BIN="$(command -v agy)" go test -tags 'mcp_embed mcp_probe' -run '
 
 ## 为什么使用官方 CLI
 
-AgyRelay 通过官方 CLI 的 ACP 接口发送请求。Google 登录、账号会话、模型访问、权限检查以及与上游服务的通信均由 `agy` 管理，插件无需获取账号的会话令牌。
+agy-cliproxyapi-provider 通过官方 CLI 的 ACP 接口发送请求。Google 登录、账号会话、模型访问、权限检查以及与上游服务的通信均由 `agy` 管理，插件无需获取账号的会话令牌。
 
 ## 开发与测试
 

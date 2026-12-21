@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/longafterx/cpa-agy-relay/internal/process"
+	"github.com/careerisx/agy-cliproxyapi-provider/internal/process"
 )
 
 // Both CLI quota commands return the same report with per-model-group buckets.

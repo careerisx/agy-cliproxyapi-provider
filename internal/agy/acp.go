@@ -18,7 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/longafterx/cpa-agy-relay/internal/process"
+	"github.com/careerisx/agy-cliproxyapi-provider/internal/process"
 )
 
 const (
@@ -237,7 +237,7 @@ func (c *acpClient) markDead(reason error) {
 func (c *acpClient) writeLoop() {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("cpa-agy-relay: acp writer panic: %v", r)
+			log.Printf("agy-cliproxyapi-provider: acp writer panic: %v", r)
 		}
 	}()
 	for {
@@ -254,7 +254,7 @@ func (c *acpClient) writeLoop() {
 func (c *acpClient) readLoop(out io.Reader) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("cpa-agy-relay: acp reader panic: %v", r)
+			log.Printf("agy-cliproxyapi-provider: acp reader panic: %v", r)
 		}
 		c.markDead(errors.New("agy acp exited"))
 		// agy spawns a language-server child in its process group; reap the whole group.
@@ -360,7 +360,7 @@ func (c *acpClient) answerAgentRequest(msg acpMessage) {
 		_ = c.writeWithTimeout(context.Background(), map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"outcome": outcome}}, acpCancelGrace)
 		return
 	}
-	_ = c.writeWithTimeout(context.Background(), map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32601, "message": "not supported by cpa-agy-relay"}}, acpCancelGrace)
+	_ = c.writeWithTimeout(context.Background(), map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32601, "message": "not supported by agy-cliproxyapi-provider"}}, acpCancelGrace)
 }
 
 func (c *acpClient) allowOption(params json.RawMessage) string {

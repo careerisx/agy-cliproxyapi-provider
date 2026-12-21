@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/longafterx/cpa-agy-relay/internal/agy"
+	"github.com/careerisx/agy-cliproxyapi-provider/internal/agy"
 )
 
 type schedulerRequest struct {

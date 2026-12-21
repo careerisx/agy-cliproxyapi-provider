@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/longafterx/cpa-agy-relay/internal/toolcall"
+	"github.com/careerisx/agy-cliproxyapi-provider/internal/toolcall"
 )
 
 type chatMessage struct {
@@ -292,7 +292,7 @@ func estimateTokens(text string) int {
 
 func displayModel(model string) string {
 	if strings.TrimSpace(model) == "" {
-		return ProviderID + "/default"
+		return defaultModelPrefix + "/default"
 	}
 	return model
 }

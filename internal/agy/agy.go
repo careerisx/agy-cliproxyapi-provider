@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/longafterx/cpa-agy-relay/internal/toolcall"
+	"github.com/careerisx/agy-cliproxyapi-provider/internal/toolcall"
 )
 
 type agyUsage struct {
@@ -198,10 +198,8 @@ func stripEffortSuffix(model string) string {
 	return base
 }
 
-func supportsEffort(model string) bool {
-	lower := strings.ToLower(strings.TrimSpace(model))
-	lower = strings.TrimPrefix(lower, "antigravity/")
-	lower = strings.TrimPrefix(lower, ProviderID+"/")
+func supportsEffort(modelSlug string) bool {
+	lower := strings.ToLower(modelSlug)
 	if lower == "" || lower == "default" {
 		return true
 	}
@@ -215,10 +213,8 @@ func supportsEffort(model string) bool {
 	return true
 }
 
-func defaultEffortForModel(model string) string {
-	lower := strings.ToLower(strings.TrimSpace(model))
-	lower = strings.TrimPrefix(lower, "antigravity/")
-	lower = strings.TrimPrefix(lower, ProviderID+"/")
+func defaultEffortForModel(modelSlug string) string {
+	lower := strings.ToLower(modelSlug)
 	if strings.HasPrefix(lower, "gpt-oss-") {
 		return "medium"
 	}
@@ -291,12 +287,13 @@ func parseExecutionOptions(req Request, cfg Config) (agyOptions, string) {
 	}
 
 	// 8. Fallback: If the model requires an effort flag but none was provided, use model default fallback
+	modelSlug := cfg.modelSlug(requestedModel)
 	if effort == "" {
-		effort = defaultEffortForModel(requestedModel)
+		effort = defaultEffortForModel(modelSlug)
 	}
 
 	// If the model does not support reasoning effort (e.g. claude-*), clear effort
-	if !supportsEffort(requestedModel) {
+	if !supportsEffort(modelSlug) {
 		effort = ""
 	}
 

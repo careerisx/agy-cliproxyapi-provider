@@ -19,8 +19,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/longafterx/cpa-agy-relay/internal/mcpgate"
-	"github.com/longafterx/cpa-agy-relay/internal/toolcall"
+	"github.com/careerisx/agy-cliproxyapi-provider/internal/mcpgate"
+	"github.com/careerisx/agy-cliproxyapi-provider/internal/toolcall"
 )
 
 var relayBinary []byte

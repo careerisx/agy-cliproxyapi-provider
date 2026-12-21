@@ -5,14 +5,17 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/longafterx/cpa-agy-relay/internal/process"
+	"github.com/careerisx/agy-cliproxyapi-provider/internal/process"
 )
 
 var Version = "0.1.0-dev"
 
 const (
-	PluginID   = "cpa-agy-relay"
+	PluginID   = "agy-cliproxyapi-provider"
 	ProviderID = "agy-relay"
+
+	// Keep persisted session keys and model caches reachable after the plugin rename.
+	stateDirectoryName = "cpa-agy-relay"
 )
 
 type Model struct {

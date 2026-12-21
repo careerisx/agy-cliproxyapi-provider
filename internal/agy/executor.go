@@ -25,6 +25,12 @@ func prepareExecution(req Request) (agyExecution, error) {
 	}
 	req.turn = &chat
 	opts, model := parseExecutionOptions(req, cfg)
+	if strings.TrimSpace(req.Model) == "" {
+		req.Model = strings.TrimSpace(chat.Model)
+		if req.Model == "" {
+			req.Model = cfg.publicModelID("default")
+		}
+	}
 	session := conversationRef{Home: SessionHome(cfg.AccountHome), Managed: req.AuthID != ""}
 	nativeID, handoff, err := resolveConversation(opts.ConversationID, req.Headers, session)
 	if err != nil {

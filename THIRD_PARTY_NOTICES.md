@@ -24,7 +24,7 @@ Synara is MIT licensed at the time this notice was written.
 
 ## jsonschema/v5
 
-AgyRelay uses [jsonschema/v5](https://github.com/santhosh-tekuri/jsonschema) v5.3.1 to validate structured Responses output. The following license applies to this library.
+agy-cliproxyapi-provider uses [jsonschema/v5](https://github.com/santhosh-tekuri/jsonschema) v5.3.1 to validate structured Responses output. The following license applies to this library.
 
 Apache License
                            Version 2.0, January 2004

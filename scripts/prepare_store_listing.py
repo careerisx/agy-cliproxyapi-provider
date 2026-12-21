@@ -1,4 +1,4 @@
-"""Prepare the AgyRelay store entry, preserving other authors' entries."""
+"""Prepare the agy-cliproxyapi-provider store entry, preserving other authors' entries."""
 
 import json
 from pathlib import Path
@@ -7,16 +7,16 @@ import sys
 from textwrap import indent
 
 ENTRY = {
-    "id": "cpa-agy-relay",
-    "name": "AgyRelay",
+    "id": "agy-cliproxyapi-provider",
+    "name": "agy-cliproxyapi-provider",
     "description": (
         "Use Google Antigravity models in CLIProxyAPI through the official agy CLI, "
         "with support for multiple accounts, streaming, and client tool calls."
     ),
     "author": "longafterx",
-    "repository": "https://github.com/longafterx/cpa-agy-relay",
-    "logo": "https://raw.githubusercontent.com/longafterx/cpa-agy-relay/main/internal/plugin/assets/agy-relay.svg",
-    "homepage": "https://github.com/longafterx/cpa-agy-relay#readme",
+    "repository": "https://github.com/careerisx/agy-cliproxyapi-provider",
+    "logo": "https://raw.githubusercontent.com/careerisx/agy-cliproxyapi-provider/main/internal/plugin/assets/agy-relay.svg",
+    "homepage": "https://github.com/careerisx/agy-cliproxyapi-provider#readme",
     "license": "MIT",
     "tags": ["Provider", "OAuth", "Antigravity", "Gemini"],
     "locales": {
@@ -52,6 +52,7 @@ def prepare(path):
         locales = plugin.get("locales", {})
         listing = {
             **plugin,
+            "name": ENTRY["name"],
             "description": ENTRY["description"],
             "logo": ENTRY["logo"],
             "homepage": ENTRY["homepage"],

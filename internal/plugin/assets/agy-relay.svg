@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" role="img" aria-labelledby="title">
-  <title id="title">AgyRelay</title>
+  <title id="title">agy-cliproxyapi-provider</title>
   <defs>
     <clipPath id="ribbon">
       <path d="M10.5 62.5 H27.706

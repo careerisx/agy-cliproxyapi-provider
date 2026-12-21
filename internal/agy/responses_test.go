@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/longafterx/cpa-agy-relay/internal/toolcall"
+	"github.com/careerisx/agy-cliproxyapi-provider/internal/toolcall"
 )
 
 // Encode simulated client history using the public Responses item shapes.

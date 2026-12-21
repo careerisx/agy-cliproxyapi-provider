@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/longafterx/cpa-agy-relay/internal/toolcall"
+	"github.com/careerisx/agy-cliproxyapi-provider/internal/toolcall"
 )
 
 // finishPrompt holds the original session and deadline through a single format correction.
@@ -46,7 +46,7 @@ func (p *acpPlan) finishPrompt(ctx context.Context, c *acpClient, sink *acpSink,
 }
 
 func correctPromptCalls(ctx context.Context, c *acpClient, sink *acpSink, r *agyResult, names []string, cause error) ([]toolcall.Call, error) {
-	log.Printf("cpa-agy-relay: requesting one ACP tool call correction: %v", cause)
+	log.Printf("agy-cliproxyapi-provider: requesting one ACP tool call correction: %v", cause)
 	prompt := fmt.Sprintf("Your previous client tool call could not be decoded (%s). Nothing was dispatched. "+
 		"Return the entire intended batch as one JSON array, without Markdown. Preserve the tool names, order and argument values. "+
 		"Double each literal backslash in JSON strings and use an object for each call's arguments. Do not execute any tools or add commentary.", cause)

@@ -104,7 +104,7 @@ func (r agyResult) measurements(now time.Time) []UsageMeasurement {
 	// Model inference commonly takes seconds. Log slow handoffs, or a slow
 	// local stage even if inference also took place.
 	if (m.state != usageReported && now.Sub(m.start) >= time.Second) || prepare+resume+write+emit >= time.Second {
-		log.Printf("cpa-agy-relay: slow MCP request usage=%s measurements=%v", m.state, values)
+		log.Printf("agy-cliproxyapi-provider: slow MCP request usage=%s measurements=%v", m.state, values)
 	}
 	return values
 }

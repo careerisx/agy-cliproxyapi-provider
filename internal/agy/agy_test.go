@@ -134,11 +134,11 @@ func TestStandardBuiltinModelsHaveCleanNames(t *testing.T) {
 }
 
 func TestDefaultEffortSkipsOrchestrator(t *testing.T) {
-	if supportsEffort("agy-relay/gemini-pro-orchestrator") {
-		t.Fatal("supportsEffort(agy-relay/gemini-pro-orchestrator) = true, want false")
+	if supportsEffort("gemini-pro-orchestrator") {
+		t.Fatal("supportsEffort(gemini-pro-orchestrator) = true, want false")
 	}
-	if !supportsEffort("agy-relay/gemini-4-neon") {
-		t.Fatal("supportsEffort(agy-relay/gemini-4-neon) = false, want true")
+	if !supportsEffort("gemini-4-neon") {
+		t.Fatal("supportsEffort(gemini-4-neon) = false, want true")
 	}
 }
 

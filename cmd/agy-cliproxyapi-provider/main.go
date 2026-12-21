@@ -66,7 +66,7 @@ import (
 	"fmt"
 	"unsafe"
 
-	"github.com/longafterx/cpa-agy-relay/internal/plugin"
+	"github.com/careerisx/agy-cliproxyapi-provider/internal/plugin"
 )
 
 const abiVersion uint32 = 1

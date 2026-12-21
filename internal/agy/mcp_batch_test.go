@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/longafterx/cpa-agy-relay/internal/toolcall"
+	"github.com/careerisx/agy-cliproxyapi-provider/internal/toolcall"
 )
 
 const batchToolSpec = `{"type":"function","name":"lookup","parameters":{"type":"object","properties":{"n":{"type":"integer","minimum":1}},"required":["n"],"additionalProperties":false}}`

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/longafterx/cpa-agy-relay/internal/agy"
+	"github.com/careerisx/agy-cliproxyapi-provider/internal/agy"
 )
 
 var limitsManagementPath = "/" + agy.ProviderID + "/limits"
@@ -58,7 +58,7 @@ func handleManagement(req managementRequest) managementResponse {
 	// Resource pages are served without management auth: only the static page lives there.
 	if page, ok := strings.CutPrefix(path, "/v0/resource/plugins/"+agy.PluginID); ok {
 		if page != accountsResourcePath {
-			return jsonManagementResponse(http.StatusNotFound, map[string]string{"error": "unknown cpa-agy-relay resource"})
+			return jsonManagementResponse(http.StatusNotFound, map[string]string{"error": "unknown agy-cliproxyapi-provider resource"})
 		}
 		return accountsPageResponse()
 	}
@@ -75,7 +75,7 @@ func handleManagement(req managementRequest) managementResponse {
 	case accountsManagementPath:
 		return jsonManagementResponse(http.StatusOK, listAccounts(agy.CurrentConfig(), agy.AuthDir(), refresh))
 	default:
-		return jsonManagementResponse(http.StatusNotFound, map[string]string{"error": "unknown cpa-agy-relay management route"})
+		return jsonManagementResponse(http.StatusNotFound, map[string]string{"error": "unknown agy-cliproxyapi-provider management route"})
 	}
 
 	cfg := agy.CurrentConfig()

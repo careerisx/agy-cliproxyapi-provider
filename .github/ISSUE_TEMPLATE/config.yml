@@ -1,5 +1,5 @@
 blank_issues_enabled: true
 contact_links:
   - name: Security vulnerability
-    url: https://github.com/longafterx/cpa-agy-relay/security/advisories/new
+    url: https://github.com/careerisx/agy-cliproxyapi-provider/security/advisories/new
     about: Please report security-sensitive issues privately.

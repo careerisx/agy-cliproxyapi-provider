@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/longafterx/cpa-agy-relay/internal/mcpgate"
+	"github.com/careerisx/agy-cliproxyapi-provider/internal/mcpgate"
 )
 
 func main() {

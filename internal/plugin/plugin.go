@@ -9,12 +9,12 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/longafterx/cpa-agy-relay/internal/agy"
+	"github.com/careerisx/agy-cliproxyapi-provider/internal/agy"
 )
 
 const (
 	schemaVersion     = 6
-	pluginDisplayName = "AgyRelay"
+	pluginDisplayName = agy.PluginID
 )
 
 //go:embed assets/agy-relay.svg
@@ -296,7 +296,7 @@ func handleMethod(method string, request []byte, host HostCall) ([]byte, error) 
 	case methodExecutorHTTPRequest:
 		body, _ := json.Marshal(map[string]any{
 			"error": map[string]string{
-				"message": "raw executor HTTP bridging is not supported by cpa-agy-relay",
+				"message": "raw executor HTTP bridging is not supported by agy-cliproxyapi-provider",
 				"type":    "unsupported_operation",
 			},
 		})
@@ -319,7 +319,7 @@ func handleMethod(method string, request []byte, host HostCall) ([]byte, error) 
 			}},
 			Resources: []resourceRoute{{
 				Path:        accountsResourcePath,
-				Menu:        "AgyRelay accounts",
+				Menu:        pluginDisplayName + " accounts",
 				Description: "Add, disable and remove Antigravity CLI accounts and see their usage limits.",
 			}},
 		})
@@ -349,7 +349,7 @@ func handleMethod(method string, request []byte, host HostCall) ([]byte, error) 
 			return nil, err
 		}
 		if !cfg.LimitsTracking {
-			return nil, agy.NewError("limits_tracking_disabled", "limits tracking is disabled in the cpa-agy-relay configuration", http.StatusServiceUnavailable)
+			return nil, agy.NewError("limits_tracking_disabled", "limits tracking is disabled in the agy-cliproxyapi-provider configuration", http.StatusServiceUnavailable)
 		}
 		// CPA sends the same RPC for a manual refresh and a page load, and its
 		// quota cards have no way to label historical values as stale.
@@ -430,6 +430,10 @@ func pluginConfigFields() []configField {
 		{
 			Name: "binary_path", Type: "string", Default: defaults.BinaryPath,
 			Description: "Path or command name for the official Antigravity CLI.",
+		},
+		{
+			Name: "model_prefix", Type: "string", Default: defaults.ModelPrefix,
+			Description: "Prefix for published model IDs. Set an empty value to publish bare model IDs.",
 		},
 		{
 			Name: "workdir", Type: "string", Default: defaults.Workdir,
@@ -525,7 +529,7 @@ func pluginRegistration() registration {
 			Logo:             logoDataURL,
 			Version:          agy.Version,
 			Author:           "longafterx and contributors",
-			GitHubRepository: "https://github.com/longafterx/cpa-agy-relay",
+			GitHubRepository: "https://github.com/careerisx/agy-cliproxyapi-provider",
 			ConfigFields:     pluginConfigFields(),
 		},
 		Capabilities: registrationCapability{
