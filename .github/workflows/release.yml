@@ -27,7 +27,7 @@ jobs:
       PLUGIN_ID: agy-cliproxyapi-provider
     steps:
       - name: 检出 tag 对应源码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
 
